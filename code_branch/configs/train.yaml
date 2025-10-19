@@ -1,0 +1,27 @@
+optimizer:
+  name: adamw
+  lr: 2.0e-4
+  weight_decay: 1.0e-4
+scheduler:
+  name: cosine
+  warmup_steps: 2000
+train:
+  epochs: 100
+  batch_size: 8
+  amp: true
+  workers: 4
+loss:
+  weighting: uncertainty  # fixed | uncertainty
+  lambda_det: 1.0
+  lambda_enh: 1.0
+  enh_losses:
+    l1: 1.0
+    ssim: 1.0
+    lpips: 0.0
+eval:
+  interval: 1
+  main_metric: map_50_95
+save:
+  out_dir: ./outputs
+  ema: true
+seed: 42

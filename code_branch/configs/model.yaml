@@ -1,0 +1,20 @@
+backbone:
+  name: yolov7_backbone
+  out_channels: [128, 256, 512]  # FPN输入通道
+  share_depth: 3
+neck:
+  name: fpn_panet
+  out_channels: [128, 256, 512]
+heads:
+  detection:
+    name: yolo_head
+    num_classes: 5
+  enhancement:
+    name: unet
+    base_channels: 64
+    use_skip: true
+adapters:
+  task_bn: true
+  adapter_dim: 32
+task_interaction:
+  detection_guided: false  # 首版可关
