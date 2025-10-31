@@ -1,0 +1,49 @@
+# Data configuration for multi-task underwater debris project
+dataset:
+  name: "dataset"
+  train_path: "dataset/instance_version/instances_train_trashcan.json" # placeholder: replace with actual path
+  val_path: "dataset/instance_version/instances_val_trashcan.json"      # placeholder: replace with actual path
+  train_images_root: "dataset/instance_version/train"
+  val_images_root: "dataset/instance_version/val"              # placeholder: images root folder
+  input_size: [640, 640]
+  num_workers: 4
+
+classes:
+  - animal_crab 
+  - animal_eel
+  - animal_etc  
+  - animal_fish
+  - animal_shells
+  - animal_starfish
+  - plant
+  - rov
+  - trash_bag
+  - trash_bottle
+  - trash_can
+  - trash_branch
+  - trash_clothing
+  - trash_container
+  - trash_cup
+  - trash_net
+  - trash_pipe
+  - trash_rope
+  - trash_snack_wrapper
+  - trash_tarp
+  - trash_unknown_instance
+  - trash_wreckage
+
+augmentation:
+  horizontal_flip: false
+  vertical_flip: false
+  rotation:
+    enabled: false
+    max_deg: 15
+  color_jitter:
+    enabled: true
+    brightness: 0.2
+    contrast: 0.2
+    saturation: 0.2
+    hue: 0.05
+  random_crop:
+    enabled: false
+    min_scale: 0.8
