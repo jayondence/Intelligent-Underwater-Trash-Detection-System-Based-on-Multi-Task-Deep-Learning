@@ -5,7 +5,7 @@ dataset:
   val_path: "dataset/instance_version/instances_val_trashcan.json"      # placeholder: replace with actual path
   train_images_root: "dataset/instance_version/train"
   val_images_root: "dataset/instance_version/val"              # placeholder: images root folder
-  input_size: [640, 640]
+  input_size: [160, 160]
   num_workers: 4
 
 classes:

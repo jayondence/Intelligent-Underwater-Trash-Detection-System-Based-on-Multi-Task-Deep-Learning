@@ -1,0 +1,151 @@
+# configs/experiment.yaml
+experiment:
+  name: "test"
+  version: "1.0"
+  description: "基于TrashCan数据集的多任务水下垃圾检测"
+  author: "你的团队"
+  created: "auto"  # 会自动填充
+
+# 直接整合你现有的配置结构
+dataset:
+  # 从 data.yaml 整合
+  name: "dataset"
+  train_path: "dataset/instance_version/instances_train_trashcan.json"
+  val_path: "dataset/instance_version/instances_val_trashcan.json"
+  train_images_root: "dataset/instance_version/train"
+  val_images_root: "dataset/instance_version/val"
+  input_size: [160, 160]
+  num_workers: 4
+  
+  classes:
+    - animal_crab 
+    - animal_eel
+    - animal_etc  
+    - animal_fish
+    - animal_shells
+    - animal_starfish
+    - plant
+    - rov
+    - trash_bag
+    - trash_bottle
+    - trash_can
+    - trash_branch
+    - trash_clothing
+    - trash_container
+    - trash_cup
+    - trash_net
+    - trash_pipe
+    - trash_rope
+    - trash_snack_wrapper
+    - trash_tarp
+    - trash_unknown_instance
+    - trash_wreckage
+
+  augmentation:
+    horizontal_flip: false
+    vertical_flip: false
+    rotation:
+      enabled: false
+      max_deg: 15
+    color_jitter:
+      enabled: true
+      brightness: 0.2
+      contrast: 0.2
+      saturation: 0.2
+      hue: 0.05
+    random_crop:
+      enabled: false
+      min_scale: 0.8
+
+model:
+  # 从 model.yaml 整合
+  name: "underwater_garbage_detection"
+  input_channels: 3
+  num_classes: 1  # 注意：这里需要与你实际的类别数匹配
+
+  backbone:
+    type: "shared_conv"
+    layers: [16, 32]
+    out_channels: 32
+
+  detector:
+    type: "improved_detector_head"
+    in_channels: 32
+    hidden_channels: 32
+    num_anchors: 1
+    activation: "silu"
+
+  enhancer:
+    type: "unet_enhancer"
+    in_channels: 3
+    base_features: 32
+    num_layers: 4
+    enh_mode: "underwater_color"
+
+  multitask:
+    det_loss_weight: 1.0
+    enh_loss_weight: 0.3
+    consistency_weight: 0.05
+    enh_loss_type: "mse"
+    enh_mode: "underwater_color"
+
+  loss:
+    detection:
+      type: "focal"
+      alpha: 0.25
+      gamma: 2.0
+      reduction: "mean"
+    enhancement:
+      type: "mse"
+    consistency:
+      type: "mse"
+
+training:
+  # 从 train.yaml 整合
+  epochs: 2
+  batch_size: 4
+  input_size: [160, 160]  # 注意：这里与dataset中的input_size不同，需要统一
+  
+  optimizer:
+    type: "Adam"
+    lr: 0.0001
+    weight_decay: 0.0005
+  
+  scheduler:
+    type: "cosine"
+    warmup_epochs: 3
+
+  loss:
+    type: "multitask"
+    det_loss: 
+      type: "yolov7_loss"
+      bbox_loss: "ciou"
+      cls_loss: "bce"
+      obj_loss: "bce"
+    enh_loss:
+      type: "l1"
+      reduction: "mean"
+
+evaluation:
+  # 从 detect_eval.yaml 整合
+  iou_threshold: 0.3
+  num_visualize: 5
+  max_batches: 50
+  batch_size: 2
+
+  detection:
+    heatmap_threshold: 0.3
+    nms_threshold: 0.5
+    use_regression: true
+    regression_weight: 0.3
+    fixed_box_size: 0.1
+    max_predictions_per_image: 10
+
+logging:
+  # 从 train.yaml 的 logging 部分整合
+  log_interval: 100
+  save_checkpoint: true
+  save_checkpoint_every: 1
+  save_loss_curves_epochs: 1
+  checkpoint_dir: "checkpoints"
+  visualization_dir: "pics/visualization"

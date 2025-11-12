@@ -69,3 +69,6 @@ Thumbs.db
 
 # dataset
 dataset/
+
+# Ignore experiment results
+experiments/

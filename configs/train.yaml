@@ -1,8 +1,8 @@
 # Training configuration
 training:
   epochs: 2
-  batch_size: 16
-  input_size: [480, 272]
+  batch_size: 4
+  input_size: [160, 160]
   optimizer:
     type: Adam
     lr: 1e-4
