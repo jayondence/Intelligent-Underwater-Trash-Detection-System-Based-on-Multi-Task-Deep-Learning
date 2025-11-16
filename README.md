@@ -1,225 +1,144 @@
-# Multi-task Underwater Debris Detection and Enhancement System
+# Multi-task Underwater Debris Detection and Enhancement
 
-![](pics/instruction/example.png)
+Updated project README describing the current repository structure, available scripts, configuration layout, and evaluation & visualization resources. This document is intended for use on GitHub as the main project landing page.
 
-## Table of Contents
-- [Project Overview](#project-overview)
-- [Project Structure](#project-structure)
-- [Quick Start](#quick-start)
-  - [Setup Environment](#setup-environment)
-  - [Download Dataset](#download-dataset)
-  - [Train Model](#train-model)
-  - [Evaluate Model](#evaluate-model)
-- [Data Preparation](#data-preparation)
-- [Configuration Management](#configuration-management)
-  - [Training Configuration](#training-configuration)
-  - [Model Architecture](#model-architecture)
-  - [Evaluation Parameters](#evaluation-parameters)
-- [Technical Architecture](#technical-architecture)
-  - [Multi-task Learning Framework](#multi-task-learning-framework)
-  - [Core Components](#core-components)
-  - [Optimization Strategy](#optimization-strategy)
-- [Performance Characteristics](#performance-characteristics)
-- [Advanced Usage](#advanced-usage)
-- [License](#license)
+## Overview
 
----
+This repository implements a PyTorch-based multi-task system for underwater debris detection and image enhancement. Detection and enhancement are trained in a collaborative framework to improve downstream performance in challenging underwater conditions.
 
-## Project Overview
+This README reflects the current state of the repository (Structure-improve branch) and documents additions made after the original baseline, including configuration refinements, extra scripts for experiment management, a smoke test utility, and a visualization/analysis document.
 
-A sophisticated PyTorch-based multi-task learning framework designed for simultaneous underwater object detection and image enhancement. This system addresses the challenges of underwater computer vision through a collaborative learning approach that improves both detection accuracy and image quality.
+## Highlights of changes (compared to original baseline)
 
-## Project Structure
+- Configuration files were refined and split for clearer responsibilities: `configs/data.yaml`, `configs/train.yaml`, `configs/model.yaml`, `configs/detect_eval.yaml`, and `configs/experiment.yaml`.
+- A `config_loader.py` helper centralizes configuration parsing and merging.
+- Additional scripts were added for training, evaluation and experiment management: `scripts/train_improved.py`, `scripts/experiment_manager.py`, and `scripts/smoke_test.py` alongside existing `train_multitask.py`, `eval_detection.py`, and `eval_enhance.py`.
+- A project-level visualization/analysis document `可视化分析.txt` (Chinese) was added to define recommended evaluation plots and interpretation (dashboard, PR curves, PSNR/SSIM analysis).
+- The `dataset/` directory is organized into dataset versions (`instance_version/`, `material_version/`) and an `original_data/annotations/` collection of per-frame JSON annotations.
+- A trained checkpoint `checkpoints/best_model.pth` is present in the repository (saved best model from experiments).
+- Utility modules under `utils/` contain checkpointing, evaluation metrics, experiment logging, and training helper functions that have been refactored to support multi-task workflows.
 
-```text
-Mutitaskmodel/
-├── configs/                   # Configuration management
-│ ├── data.yaml                # Dataset paths and parameters
-│ ├── model.yaml               # Model architecture configuration
-│ ├── train.yaml               # Training hyperparameters
-│ └── eval.yaml                # Evaluation-specific settings
-├── data/                      # Data handling modules
-│ └── multitask_dataset.py     # Multi-task dataset implementation
-├── models/                    # Neural network components
-│ ├── backbone/                # Feature extraction networks
-│ ├── detector/                # Object detection heads
-│ ├── enhancer/                # Image enhancement modules
-│ └── multitask_model/         # Multi-task integration
-├── losses/                    # Loss function implementations
-│ └── multitask_loss.py        # Multi-task optimization objectives
-├── engines/                   # Training and inference engines
-│ └── trainer.py               # Training loop and validation
-├── scripts/                   # Execution entry points
-│ ├── train_multitask.py       # Main training script
-│ ├── eval_detection.py        # Detection performance evaluation
-│ ├── eval_enhance.py          # Enhancement quality evaluation
-│ └── smoke_test.py            # System validation
-├── checkpoints/               # Model weight storage
-├── pics/visualization/        # Output visualizations
-└── requirements.txt           # Python dependencies
+## Repository layout (current)
+
+Key folders and files:
+
+```
+configs/
+  ├── data.yaml            # dataset paths & splits
+  ├── train.yaml           # training hyperparameters
+  ├── model.yaml           # model architecture parameters
+  ├── detect_eval.yaml     # detection evaluation settings
+  └── experiment.yaml      # Integrated settings for all experiments
+
+datasets/
+  ├── instance_version/
+  ├── material_version/
+  └── original_data/annotations/
+
+models/
+  ├── backbone/
+  ├── detector/
+  ├── enhancer/
+  └── multitask_model/
+
+losses/
+  └── multitask_loss.py
+
+engines/
+  └── trainer.py
+
+utils/
+  ├── checkpoint.py
+  ├── config.py
+  ├── evaluation.py
+  ├── experiment.py
+  ├── logging.py
+  └── training.py
+
+scripts/
+  ├── train_multitask.py
+  ├── train_improved.py
+  ├── eval_detection.py
+  ├── eval_enhance.py
+  ├── evaluate_unified.py
+  ├── experiment_manager.py
+  └── smoke_test.py
+
+checkpoints/
+  └── best_model.pth
+
+可视化分析.txt            # evaluation & visualization design and interpretation
+README.md
+requirements.txt
 ```
 
-## Quick Start
+## Quick start
 
-### Setup Environment
+Prerequisites: Python 3.8+ (3.10 recommended), PyTorch compatible with your CUDA/CPU environment.
+
+### Install dependencies and develop mode:
 
 ```bash
-# python environment
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .
-
-# conda environment
-conda create -n multitask python=3.10
-conda activate multitask
-pip install -r requirements.txt
-pip install -e .
 ```
 
-### Download Dataset
+### Set the dataset
+
+
+### Run the improved training entry (uses enhanced training utilities and experiment management):
 
 ```bash
-# Download dataset from the website to the current directory
-wget https://example.com/dataset.zip
+# Directly use the improved training entry
+python scripts/train_improved.py 
 
-# Unzip dataset to the dataset directory
-unzip dataset.zip -d dataset/
 ```
 
-### Train Model
-
+### Evaluate by unitied script:
 ```bash
-# Basic training with default configuration
-python scripts/train_multitask.py
+python scripts/evaluate_unified.py --model_ckpt checkpoints/best_model.pth
 
-# Training with custom configuration
-python scripts/train_multitask.py --config configs/custom_train.yaml
+# Set the eval mode('detection', 'enhancement', 'both')
+python scripts/evaluate_unified.py --model_ckpt checkpoints/best_model.pth --eval_mode both
 ```
 
-### Evaluate Model
+## Configuration
 
-```bash
-# Comprehensive detection evaluation
-python scripts/eval_detection.py --model_ckpt checkpoints/best.pth --use_real_data
+All runtime, dataset and model parameters are driven by files in `configs/`. Use `configs/experiment.yaml` to configure experiment-level details such as checkpoint frequency, logging, and output directories. `config_loader.py` provides helpers to merge CLI arguments with YAML files.
 
-# Enhancement quality assessment
-python scripts/eval_enhance.py --model_ckpt checkpoints/latest.pth --use_real_data
+When reproducing an experiment, record the config files you used and the exact checkpoint from `checkpoints/`.
 
-# Custom evaluation parameters
-python scripts/eval_detection.py --model_ckpt checkpoints/best.pth --eval_cfg configs/eval.yaml
-```
+## Data organization
 
-## Data Preparation
+The `dataset/` directory contains multiple organized dataset versions used during experiments:
 
-The system supports both real and synthetic data:
+- `instance_version/` — Instance-level dataset variants and COCO-style annotations.
+- `material_version/` — Alternative dataset partitions or augmentations.
+- `original_data/annotations/` — Raw per-frame JSON annotations gathered from the source data.
 
-- **Real Data**: Configure dataset paths in configs/data.yaml
-- **Synthetic Data**: Automatically generated when real data is unavailable
+Specify which dataset version to use via `configs/data.yaml`.
 
-## Configuration Management
+## Evaluation & visualization
 
-### Training Configuration (configs/train.yaml)
+The document `可视化分析.txt` describes recommended plots and evaluation dashboards to interpret detection and enhancement metrics (Precision/Recall/F1/AP for detection; PSNR/SSIM for enhancement). It is recommended to implement a small visualization script (for example `scripts/visualize_metrics.py`) that consumes the evaluation outputs and generates the figures described in that document.
 
-Control training behavior through:
+## Reproducibility & checkpoints
 
-- **Training Schedule**: Epochs, batch size, learning rate schedules
-- **Optimization**: Optimizer selection, weight decay, gradient clipping
-- **Checkpointing**: Save intervals, best model tracking
-- **Monitoring**: Logging frequency, metric tracking
+Saved model weights are available in `checkpoints/`. Each checkpoint should be accompanied by the configs used to produce it. If you add new checkpoints, update `configs/experiment.yaml` and commit metadata (experiment id, short description) to the `experiments/` folder.
 
-### Model Architecture (configs/model.yaml)
+## Suggested next steps (for contributors)
 
-Architectural parameters include:
-
-- **Backbone Configuration**: Feature extractor dimensions, normalization
-- **Detection Head**: Anchor settings, feature pyramid design
-- **Enhancement Module**: Network depth, residual connections
-- **Multi-task Weights**: Loss balancing, task prioritization
-
-### Evaluation Parameters (configs/eval.yaml)
-
-Fine-tune evaluation metrics:
-
-- **Detection Thresholds**: Confidence thresholds, NMS parameters
-- **Quality Metrics**: IoU thresholds, PR curve generation
-- **Visualization**: Sample selection, output formatting
-
-## Technical Architecture
-
-### Multi-task Learning Framework
-
-The system implements a sophisticated multi-task architecture where detection and enhancement tasks share feature representations while maintaining task-specific processing streams. This approach enables synergistic learning where image enhancement improves detection quality and detection feedback guides enhancement focus.
-
-### Core Components
-
-#### Feature Extraction Backbone
-
-- Lightweight CNN architecture optimized for underwater imagery
-- Multi-scale feature extraction with skip connections
-- Configurable depth and width parameters
-
-#### Collaborative Detection Head
-
-- Anchor-free detection with Gaussian heatmap prediction
-- Multi-scale feature fusion with attention mechanisms
-- Integrated non-maximum suppression for post-processing
-
-#### Adaptive Enhancement Module
-
-- U-Net based architecture with residual connections
-- Underwater-specific enhancement targets (color correction, contrast enhancement)
-- Detection-guided enhancement focusing on target regions
-
-### Optimization Strategy
-
-#### Multi-objective Loss Function
-
-- Focal Loss for handling detection sample imbalance
-- Perceptual loss for enhancement quality preservation
-- Feature consistency loss for task collaboration
-- Dynamic weight adjustment based on training progress
-
-#### Training Methodology
-
-- Progressive curriculum learning from simple to complex samples
-- Gradient balancing between detection and enhancement tasks
-- Automated hyperparameter tuning support
-
-## Performance Characteristics
-
-### Detection Capabilities
-
-- Multi-class underwater debris recognition
-- Robust performance across varying water conditions
-- Real-time inference optimization support
-
-### Enhancement Quality
-
-- Color correction for underwater color distortion
-- Contrast enhancement for improved visibility
-- Noise reduction while preserving structural details
-
-### Evaluation Metrics
-
-- **Detection**: Precision-Recall curves, mAP, F1-score
-- **Enhancement**: PSNR, SSIM, underwater image quality measures
-- **Efficiency**: Inference speed, memory footprint, scalability
-
-## Advanced Usage
-
-### Custom Dataset Integration
-
-Implement custom datasets by extending the MultiTaskDataset class and updating configuration files to specify data paths and annotation formats.
-
-### Model Architecture Customization
-
-Modify individual components (backbone, detector, enhancer) through configuration files or by implementing custom modules following the established interfaces.
-
-### Hyperparameter Optimization
-
-Utilize the configuration system to perform systematic hyperparameter searches, with built-in support for experiment tracking and result comparison.
+1. Add a `CHANGELOG.md` or GitHub releases notes documenting major changes on `Structure-improve` branch.
+2. Implement a `scripts/visualize_metrics.py` that follows the analysis in `可视化分析.txt` and outputs PNG/JSON artifacts under `pics/visualization`.
+3. Add a minimal GitHub Actions workflow that runs `scripts/smoke_test.py` to validate environment and basic pipeline on PRs.
 
 ## License
 
-This project is provided for educational and research purposes. Please cite appropriately if used in academic work.
+This project is provided for educational and research purposes. See `LICENSE` for details if included.
+
+---
+
+If you want, I can update this README further (add badges, example outputs, or a short demo GIF) or directly implement the visualization script and a minimal CI workflow.
+

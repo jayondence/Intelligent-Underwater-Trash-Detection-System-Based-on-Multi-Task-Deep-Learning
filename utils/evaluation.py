@@ -1,0 +1,762 @@
+# utils/evaluation.py
+"""评估工具函数 - 检测和增强评估分离"""
+import torch
+import numpy as np
+import json
+from pathlib import Path
+from typing import Dict, List, Any, Tuple
+import cv2
+import matplotlib.pyplot as plt
+import seaborn as sns
+from matplotlib.patches import Rectangle
+from sklearn.metrics import precision_recall_curve, average_precision_score
+import pandas as pd
+
+from .logging import get_logger
+
+logger = get_logger(__name__)
+
+class DetectionEvaluator:
+    """检测评估器 - 封装检测评估逻辑"""
+    
+    def __init__(self, eval_config: Dict[str, Any]):
+        self.config = eval_config
+        self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        
+    @staticmethod
+    def calculate_iou(boxA: List[float], boxB: List[float]) -> float:
+        """计算两个边界框的IoU"""
+        xa1, ya1, xa2, ya2 = boxA
+        xb1, yb1, xb2, yb2 = boxB
+        
+        x1 = max(xa1, xb1)
+        y1 = max(ya1, yb1)
+        x2 = min(xa2, xb2)
+        y2 = min(ya2, yb2)
+        
+        inter_w = max(0.0, x2 - x1)
+        inter_h = max(0.0, y2 - y1)
+        inter = inter_w * inter_h
+        
+        areaA = max(0.0, xa2 - xa1) * max(0.0, ya2 - ya1)
+        areaB = max(0.0, xb2 - xb1) * max(0.0, yb2 - yb1)
+        union = areaA + areaB - inter
+        
+        return inter / union if union != 0 else 0.0
+    
+    @staticmethod
+    def simple_nms(heatmap: torch.Tensor, kernel_size: int = 3) -> torch.Tensor:
+        """简单的非极大值抑制"""
+        pad = (kernel_size - 1) // 2
+        hmax = torch.nn.functional.max_pool2d(
+            heatmap.unsqueeze(0).unsqueeze(0), 
+            (kernel_size, kernel_size), stride=1, padding=pad
+        )
+        keep = (hmax == heatmap.unsqueeze(0).unsqueeze(0)).float()
+        return heatmap * keep.squeeze()
+    
+    def extract_predictions(self, obj_logits, box_reg) -> Tuple[List, List]:
+        """提取预测结果 - 修复多尺度支持"""
+        detection_cfg = self.config.get('detection', {})
+        heatmap_threshold = detection_cfg.get('heatmap_threshold', 0.3)
+        nms_threshold = detection_cfg.get('nms_threshold', 0.5)
+        use_regression = detection_cfg.get('use_regression', True)
+        fixed_box_size = detection_cfg.get('fixed_box_size', 0.1)
+        
+        # 🎯 修复：处理多尺度 obj_logits
+        if isinstance(obj_logits, list):
+            # 使用最高分辨率的输出（通常是最后一个）
+            if len(obj_logits) == 0:
+                return [], []
+            obj_logits = obj_logits[-1]  # 选择最后一个尺度
+            # 如果 box_reg 也是列表，选择对应的尺度
+            if box_reg is not None and isinstance(box_reg, list) and len(box_reg) > 0:
+                box_reg = box_reg[-1]
+        
+        # 🎯 安全检查
+        if obj_logits is None:
+            return [], []
+        
+        batch_size = obj_logits.shape[0]
+        pred_boxes_list = []
+        pred_scores_list = []
+        
+        # 应用sigmoid获取热图
+        heatmap = torch.sigmoid(obj_logits)
+        
+        for b in range(batch_size):
+            # 🎯 修复：确保正确获取热图
+            if heatmap.shape[1] > 0:  # 有多个通道
+                batch_heatmap = heatmap[b, 0]  # [H, W] - 使用第一个通道
+            else:
+                batch_heatmap = heatmap[b]  # 如果只有一个通道
+            
+            # 应用NMS
+            if nms_threshold > 0:
+                nms_heatmap = self.simple_nms(batch_heatmap)
+            else:
+                nms_heatmap = batch_heatmap
+            
+            # 找到热图中的局部极大值点
+            H, W = nms_heatmap.shape
+            pred_mask = nms_heatmap > heatmap_threshold
+            pred_indices = torch.nonzero(pred_mask, as_tuple=False)
+            
+            boxes = []
+            scores = []
+            
+            for idx in pred_indices:
+                y, x = idx[0].item(), idx[1].item()
+                confidence = nms_heatmap[y, x].item()
+                
+                # 基于热图位置生成边界框
+                cx = x / W
+                cy = y / H
+                
+                # 使用固定大小的框
+                box_size = fixed_box_size
+                x1 = max(0.0, cx - box_size/2)
+                y1 = max(0.0, cy - box_size/2)
+                x2 = min(1.0, cx + box_size/2)
+                y2 = min(1.0, cy + box_size/2)
+                
+                boxes.append([x1, y1, x2, y2])
+                scores.append(confidence)
+            
+            # 按置信度排序
+            if len(scores) > 0:
+                # 🎯 修复：使用 torch 操作而不是 numpy
+                scores_tensor = torch.tensor(scores)
+                sorted_indices = torch.argsort(scores_tensor, descending=True)
+                max_predictions = detection_cfg.get('max_predictions_per_image', 10)
+                if max_predictions > 0 and len(sorted_indices) > max_predictions:
+                    sorted_indices = sorted_indices[:max_predictions]
+                
+                # 重新排序 boxes 和 scores
+                boxes = [boxes[i] for i in sorted_indices]
+                scores = [scores[i] for i in sorted_indices]
+            else:
+                boxes = []
+                scores = []
+            
+            # 🎯 修复：转换为 numpy 数组（如果需要）
+            pred_boxes_list.append(np.array(boxes) if boxes else np.array([]))
+            pred_scores_list.append(np.array(scores) if scores else np.array([]))
+        
+        return pred_boxes_list, pred_scores_list
+    
+    def compute_metrics(self, all_gts: List, all_preds: List) -> Dict[str, Any]:
+        """计算检测指标"""
+        iou_threshold = self.config.get('iou_threshold', 0.3)
+        
+        tp, fp, total_gt = 0, 0, 0
+        matched_pairs = []
+        
+        for i, (gts, (preds, scores)) in enumerate(zip(all_gts, all_preds)):
+            total_gt += len(gts)
+            gt_matched = np.zeros(len(gts), dtype=bool)
+            
+            # 按置信度排序预测
+            if len(preds) > 0:
+                sorted_indices = np.argsort(scores)[::-1]
+                sorted_preds = preds[sorted_indices]
+                
+                for pred_idx, pred_box in enumerate(sorted_preds):
+                    best_iou = 0.0
+                    best_gt_idx = -1
+                    
+                    for gt_idx, gt_box in enumerate(gts):
+                        if not gt_matched[gt_idx]:
+                            iou_val = self.calculate_iou(pred_box, gt_box)
+                            if iou_val > best_iou:
+                                best_iou = iou_val
+                                best_gt_idx = gt_idx
+                    
+                    if best_iou >= iou_threshold and best_gt_idx != -1:
+                        tp += 1
+                        gt_matched[best_gt_idx] = True
+                        matched_pairs.append((i, best_gt_idx, pred_idx, best_iou))
+                    else:
+                        fp += 1
+            else:
+                # 没有预测，所有GT都是漏检
+                pass
+        
+        fn = total_gt - tp  # 漏检数
+        
+        # 计算指标（带保护）
+        precision = tp / (tp + fp + 1e-10)
+        recall = tp / (total_gt + 1e-10)
+        f1 = 2 * precision * recall / (precision + recall + 1e-10)
+        
+        # 简化的AP计算
+        ap = precision * recall  # 简化版本
+        
+        return {
+            'precision': float(precision),
+            'recall': float(recall), 
+            'f1_score': float(f1),
+            'AP': float(ap),
+            'TP': int(tp),
+            'FP': int(fp),
+            'FN': int(fn),
+            'total_GT': int(total_gt),
+            'matched_pairs': len(matched_pairs)
+        }
+    
+    def plot_detection_metrics(self, metrics: Dict[str, Any], save_path: Path):
+        """绘制检测评估指标图"""
+        plt.style.use('default')
+        fig, axes = plt.subplots(2, 2, figsize=(12, 10))
+        fig.suptitle('Detection Evaluation Metrics', fontsize=16, fontweight='bold')
+        
+        # 1. 主要指标雷达图
+        ax1 = axes[0, 0]
+        categories = ['Precision', 'Recall', 'F1-Score', 'AP']
+        values = [metrics['precision'], metrics['recall'], metrics['f1_score'], metrics['AP']]
+        
+        # 雷达图
+        angles = np.linspace(0, 2*np.pi, len(categories), endpoint=False).tolist()
+        values += values[:1]  # 闭合雷达图
+        angles += angles[:1]
+        
+        ax1.plot(angles, values, 'o-', linewidth=2, label='Metrics')
+        ax1.fill(angles, values, alpha=0.25)
+        ax1.set_xticks(angles[:-1])
+        ax1.set_xticklabels(categories)
+        ax1.set_ylim(0, 1)
+        ax1.set_title('Performance Radar Chart')
+        ax1.grid(True)
+        
+        # 2. 检测统计条形图
+        ax2 = axes[0, 1]
+        detection_stats = {
+            'TP': metrics['TP'],
+            'FP': metrics['FP'], 
+            'FN': metrics['FN']
+        }
+        colors = ['#2ecc71', '#e74c3c', '#f39c12']
+        bars = ax2.bar(detection_stats.keys(), detection_stats.values(), color=colors)
+        ax2.set_title('Detection Statistics')
+        ax2.set_ylabel('Count')
+        
+        # 在条形上添加数值
+        for bar, value in zip(bars, detection_stats.values()):
+            ax2.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.1,
+                    f'{value}', ha='center', va='bottom')
+        
+        # 3. 精确率-召回率曲线（简化版）
+        ax3 = axes[1, 0]
+        # 创建简化的PR曲线
+        precision_vals = np.linspace(metrics['precision'], 1.0, 10)
+        recall_vals = np.linspace(metrics['recall'], 1.0, 10)
+        ax3.plot(recall_vals, precision_vals, 'b-', linewidth=2)
+        ax3.fill_between(recall_vals, precision_vals, alpha=0.2)
+        ax3.set_xlabel('Recall')
+        ax3.set_ylabel('Precision')
+        ax3.set_title('Precision-Recall Curve')
+        ax3.grid(True)
+        ax3.set_xlim(0, 1)
+        ax3.set_ylim(0, 1)
+        
+        # 4. 指标数值表格
+        ax4 = axes[1, 1]
+        ax4.axis('off')
+        metric_data = [
+            ['Precision', f"{metrics['precision']:.4f}"],
+            ['Recall', f"{metrics['recall']:.4f}"],
+            ['F1-Score', f"{metrics['f1_score']:.4f}"],
+            ['AP', f"{metrics['AP']:.4f}"],
+            ['Total GT', f"{metrics['total_GT']}"],
+            ['Matched Pairs', f"{metrics['matched_pairs']}"]
+        ]
+        
+        table = ax4.table(cellText=metric_data,
+                         colLabels=['Metric', 'Value'],
+                         cellLoc='center',
+                         loc='center',
+                         bbox=[0, 0, 1, 1])
+        table.auto_set_font_size(False)
+        table.set_fontsize(10)
+        table.scale(1, 1.5)
+        ax4.set_title('Detailed Metrics')
+        
+        plt.tight_layout()
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        plt.close()
+        logger.info(f"检测评估图表保存到: {save_path}")
+    
+    def visualize_sample_detections(self, images: List[torch.Tensor], pred_boxes_list: List, 
+                              gt_boxes_list: List, save_dir: Path, num_samples: int = 5):
+        """可视化样本检测结果"""
+        save_dir.mkdir(parents=True, exist_ok=True)
+        
+        for i in range(min(num_samples, len(images))):
+            # 正确处理 Tensor 到 numpy 的转换
+            if isinstance(images[i], torch.Tensor):
+                img_tensor = images[i]
+                # 反标准化和转换到 numpy
+                if img_tensor.dim() == 3:
+                    # [C, H, W] -> [H, W, C]
+                    img_np = img_tensor.cpu().numpy().transpose(1, 2, 0)
+                    # 如果图像被标准化了，需要反标准化
+                    if img_np.max() <= 1.0:
+                        img_np = (img_np * 255).astype(np.uint8)
+                    else:
+                        img_np = img_np.astype(np.uint8)
+                else:
+                    continue
+            else:
+                img_np = images[i]
+            
+            # 创建副本
+            vis_img = img_np.copy()
+            H, W = vis_img.shape[:2]
+            
+            # 绘制预测框（红色）
+            pred_boxes = pred_boxes_list[i] if i < len(pred_boxes_list) else []
+            for box in pred_boxes:
+                x1, y1, x2, y2 = box
+                x1, x2 = int(x1 * W), int(x2 * W)
+                y1, y2 = int(y1 * H), int(y2 * H)
+                cv2.rectangle(vis_img, (x1, y1), (x2, y2), (0, 0, 255), 2)
+            
+            # 绘制真实框（绿色）
+            gt_boxes = gt_boxes_list[i] if i < len(gt_boxes_list) else []
+            for box in gt_boxes:
+                x1, y1, x2, y2 = box
+                x1, x2 = int(x1 * W), int(x2 * W)
+                y1, y2 = int(y1 * H), int(y2 * H)
+                cv2.rectangle(vis_img, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            
+            # 保存图像（注意颜色通道转换）
+            save_path = save_dir / f"detection_sample_{i}.png"
+            if vis_img.shape[-1] == 3:  # RGB 图像
+                vis_img_bgr = cv2.cvtColor(vis_img, cv2.COLOR_RGB2BGR)
+                cv2.imwrite(str(save_path), vis_img_bgr)
+            else:
+                cv2.imwrite(str(save_path), vis_img)
+        
+        logger.info(f"检测样本可视化保存到: {save_dir}")
+    
+    def evaluate(self, model, dataloader, output_dir: Path) -> Dict[str, Any]:
+        """执行检测评估"""
+        model.eval()
+        all_gts = []
+        all_preds = []
+        all_images = []  # 保存原始图像张量用于可视化
+        
+        logger.info("开始检测评估...")
+        
+        max_batches = self.config.get('max_batches', 50)
+        num_visualize = self.config.get('num_visualize', 5)
+        
+        with torch.no_grad():
+            for batch_idx, batch in enumerate(dataloader):
+                # 适配数据格式
+                if len(batch) == 3:
+                    img_tensor, det_target, _ = batch
+                elif len(batch) == 2:
+                    img_tensor, targets = batch
+                    det_target = targets
+                else:
+                    continue
+                
+                img = img_tensor.to(self.device)
+                outputs = model(img, training_mode=False)
+                
+                # 提取预测
+                if 'obj_logits' in outputs and 'box_reg' in outputs:
+                    obj_logits = outputs['obj_logits']
+                    box_reg = outputs['box_reg']
+                    
+                    pred_boxes_list, pred_scores_list = self.extract_predictions(obj_logits, box_reg)
+                else:
+                    logger.warning(f"跳过批次 {batch_idx}: 无检测输出")
+                    continue
+                
+                # 处理每个样本
+                for b in range(img.shape[0]):
+                    # 获取真实标注
+                    gt_boxes = np.array([])
+                    if b < len(det_target) and 'boxes' in det_target[b]:
+                        gt_data = det_target[b]['boxes']
+                        if isinstance(gt_data, torch.Tensor):
+                            gt_boxes = gt_data.cpu().numpy()
+                        elif isinstance(gt_data, (list, np.ndarray)):
+                            gt_boxes = np.array(gt_data)
+                    
+                    # 确保gt_boxes是二维数组
+                    if gt_boxes.ndim == 1 and len(gt_boxes) == 4:
+                        gt_boxes = gt_boxes.reshape(1, -1)
+                    elif gt_boxes.ndim == 1:
+                        gt_boxes = np.array([])
+                    
+                    # 获取预测
+                    if b < len(pred_boxes_list):
+                        pred_boxes = pred_boxes_list[b]
+                        pred_scores = pred_scores_list[b]
+                    else:
+                        pred_boxes = np.array([])
+                        pred_scores = np.array([])
+                    
+                    # 确保pred_boxes是二维数组
+                    if pred_boxes.ndim == 1 and len(pred_boxes) == 4:
+                        pred_boxes = pred_boxes.reshape(1, -1)
+                    elif pred_boxes.ndim == 1:
+                        pred_boxes = np.array([])
+                    
+                    all_gts.append(gt_boxes)
+                    all_preds.append((pred_boxes, pred_scores))
+                    # 保存原始图像张量
+                    all_images.append(img_tensor[b].cpu())
+                
+                if batch_idx % 10 == 0:
+                    logger.info(f"处理批次 {batch_idx}/{min(len(dataloader), max_batches)}")
+                
+                # 限制评估样本数量
+                if batch_idx >= max_batches:
+                    logger.info(f"达到评估批次数量限制: {max_batches}")
+                    break
+            
+            # 计算指标
+            metrics = self.compute_metrics(all_gts, all_preds)
+            
+            # 输出统计
+            total_preds = sum(len(preds) for preds, _ in all_preds)
+            total_gts = sum(len(gts) for gts in all_gts)
+            
+            logger.info(f"检测评估完成: {len(all_gts)} 个样本")
+            logger.info(f"总预测框数: {total_preds}, 总真实框数: {total_gts}")
+            
+            # 绘制评估图表
+            viz_dir = output_dir / "visualizations"
+            viz_dir.mkdir(exist_ok=True)
+            
+            # 绘制指标图表
+            self.plot_detection_metrics(metrics, viz_dir / "detection_metrics.png")
+            
+            # 可视化样本检测结果
+            pred_boxes_only = [preds for preds, _ in all_preds]
+            self.visualize_sample_detections(all_images, pred_boxes_only, all_gts, 
+                                        viz_dir, num_visualize)
+            
+            return metrics
+
+class EnhancementEvaluator:
+    """增强评估器 - 封装增强评估逻辑"""
+    
+    def __init__(self, eval_config: Dict[str, Any]):
+        self.config = eval_config
+        self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    
+    @staticmethod
+    def compute_psnr(img1: np.ndarray, img2: np.ndarray) -> float:
+        """计算PSNR"""
+        mse = np.mean((img1.astype(np.float32) - img2.astype(np.float32)) ** 2)
+        if mse == 0:
+            return float('inf')
+        PIXEL_MAX = 255.0
+        return 20 * np.log10(PIXEL_MAX / np.sqrt(mse))
+    
+    @staticmethod
+    def compute_ssim(img1: np.ndarray, img2: np.ndarray, window_size: int = 11) -> float:
+        """计算SSIM"""
+        try:
+            # 确保图像是灰度图
+            if len(img1.shape) == 3:
+                img1 = cv2.cvtColor(img1, cv2.COLOR_BGR2GRAY)
+            if len(img2.shape) == 3:
+                img2 = cv2.cvtColor(img2, cv2.COLOR_BGR2GRAY)
+                        
+            img1 = img1.astype(np.float64)
+            img2 = img2.astype(np.float64)
+                        
+            # 常量
+            C1 = (0.01 * 255) ** 2
+            C2 = (0.03 * 255) ** 2
+                        
+            # 创建高斯窗口
+            window = np.ones((window_size, window_size)) / (window_size ** 2)
+                        
+            # 计算均值
+            mu1 = cv2.filter2D(img1, -1, window)
+            mu2 = cv2.filter2D(img2, -1, window)
+                        
+            # 计算方差和协方差
+            mu1_sq = mu1 ** 2
+            mu2_sq = mu2 ** 2
+            mu1_mu2 = mu1 * mu2
+                        
+            sigma1_sq = cv2.filter2D(img1 ** 2, -1, window) - mu1_sq
+            sigma2_sq = cv2.filter2D(img2 ** 2, -1, window) - mu2_sq
+            sigma12 = cv2.filter2D(img1 * img2, -1, window) - mu1_mu2
+                        
+            # SSIM公式
+            ssim_map = ((2 * mu1_mu2 + C1) * (2 * sigma12 + C2)) / \
+            ((mu1_sq + mu2_sq + C1) * (sigma1_sq + sigma2_sq + C2))
+                        
+            return float(np.mean(ssim_map))
+        except Exception as e:
+            logger.warning(f"SSIM计算失败: {e}，使用默认值0.0")
+            return 0.0
+    
+    def plot_enhancement_metrics(self, results: Dict[str, Any], save_path: Path):
+        """绘制增强评估指标图"""
+        plt.style.use('default')
+        fig, axes = plt.subplots(2, 2, figsize=(12, 10))
+        fig.suptitle('Image Enhancement Evaluation Metrics', fontsize=16, fontweight='bold')
+        
+        # 1. PSNR和SSIM分布
+        ax1 = axes[0, 0]
+        psnr_values = results.get('psnr_values', [])
+        ssim_values = results.get('ssim_values', [])
+        
+        if psnr_values and ssim_values:
+            x = range(len(psnr_values))
+            ax1.plot(x, psnr_values, 'b-', label='PSNR', alpha=0.7)
+            ax1.set_ylabel('PSNR (dB)', color='b')
+            ax1.tick_params(axis='y', labelcolor='b')
+            
+            ax1_twin = ax1.twinx()
+            ax1_twin.plot(x, ssim_values, 'r-', label='SSIM', alpha=0.7)
+            ax1_twin.set_ylabel('SSIM', color='r')
+            ax1_twin.tick_params(axis='y', labelcolor='r')
+            
+            ax1.set_xlabel('Sample Index')
+            ax1.set_title('PSNR and SSIM Distribution')
+            ax1.grid(True, alpha=0.3)
+        
+        # 2. 指标统计箱线图
+        ax2 = axes[0, 1]
+        metrics_data = [psnr_values, ssim_values] if psnr_values and ssim_values else []
+        metric_names = ['PSNR', 'SSIM']
+        
+        if metrics_data:
+            box_plot = ax2.boxplot(metrics_data, labels=metric_names, patch_artist=True)
+            # 设置颜色
+            colors = ['lightblue', 'lightcoral']
+            for patch, color in zip(box_plot['boxes'], colors):
+                patch.set_facecolor(color)
+            
+            ax2.set_ylabel('Metric Values')
+            ax2.set_title('Metrics Distribution Boxplot')
+            ax2.grid(True, alpha=0.3)
+        
+        # 3. 指标数值表格
+        ax3 = axes[1, 0]
+        ax3.axis('off')
+        metric_data = [
+            ['PSNR Mean', f"{results['psnr_mean']:.2f} ± {results['psnr_std']:.2f}"],
+            ['SSIM Mean', f"{results['ssim_mean']:.3f} ± {results['ssim_std']:.3f}"],
+            ['Num Samples', f"{results['num_samples']}"],
+            ['Best PSNR', f"{max(psnr_values) if psnr_values else 0:.2f}"],
+            ['Best SSIM', f"{max(ssim_values) if ssim_values else 0:.3f}"]
+        ]
+        
+        table = ax3.table(cellText=metric_data,
+                         colLabels=['Metric', 'Value'],
+                         cellLoc='center',
+                         loc='center',
+                         bbox=[0, 0, 1, 1])
+        table.auto_set_font_size(False)
+        table.set_fontsize(10)
+        table.scale(1, 1.5)
+        ax3.set_title('Enhancement Metrics Summary')
+        
+        # 4. PSNR-SSIM散点图
+        ax4 = axes[1, 1]
+        if psnr_values and ssim_values:
+            scatter = ax4.scatter(psnr_values, ssim_values, alpha=0.6, c=range(len(psnr_values)), 
+                                cmap='viridis')
+            ax4.set_xlabel('PSNR (dB)')
+            ax4.set_ylabel('SSIM')
+            ax4.set_title('PSNR vs SSIM Correlation')
+            ax4.grid(True, alpha=0.3)
+            
+            # 添加颜色条
+            plt.colorbar(scatter, ax=ax4, label='Sample Index')
+        
+        plt.tight_layout()
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        plt.close()
+        logger.info(f"增强评估图表保存到: {save_path}")
+    
+    def visualize_enhancement_results(self, original_imgs: List, enhanced_imgs: List, 
+                                target_imgs: List, save_dir: Path, num_samples: int = 5):
+        """可视化增强结果对比"""
+        save_dir.mkdir(parents=True, exist_ok=True)
+        
+        for i in range(min(num_samples, len(original_imgs))):
+            fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+            
+            def tensor_to_numpy(img_tensor):
+                """将张量转换为 numpy 图像"""
+                if isinstance(img_tensor, torch.Tensor):
+                    img_np = img_tensor.cpu().numpy().transpose(1, 2, 0)
+                    # 反标准化
+                    if img_np.max() <= 1.0:
+                        img_np = (img_np * 255).astype(np.uint8)
+                    else:
+                        img_np = img_np.astype(np.uint8)
+                    return img_np
+                else:
+                    return img_tensor
+            
+            # 转换图像格式
+            orig_img = tensor_to_numpy(original_imgs[i])
+            enh_img = tensor_to_numpy(enhanced_imgs[i])
+            
+            # 目标图像
+            if i < len(target_imgs) and target_imgs[i] is not None:
+                target_img = tensor_to_numpy(target_imgs[i])
+            else:
+                target_img = orig_img
+            
+            # 计算指标
+            psnr_val = self.compute_psnr(target_img, enh_img)
+            ssim_val = self.compute_ssim(target_img, enh_img)
+            
+            # 显示图像
+            axes[0].imshow(orig_img)
+            axes[0].set_title('Original Image')
+            axes[0].axis('off')
+            
+            axes[1].imshow(enh_img)
+            axes[1].set_title(f'Enhanced Image\nPSNR: {psnr_val:.2f}, SSIM: {ssim_val:.3f}')
+            axes[1].axis('off')
+            
+            axes[2].imshow(target_img)
+            axes[2].set_title('Target Image')
+            axes[2].axis('off')
+            
+            plt.tight_layout()
+            save_path = save_dir / f"enhancement_sample_{i}.png"
+            plt.savefig(save_path, dpi=150, bbox_inches='tight')
+            plt.close()
+        
+        logger.info(f"增强样本可视化保存到: {save_dir}")
+    
+    def evaluate(self, model, dataloader, output_dir: Path) -> Dict[str, Any]:
+        """执行增强评估"""
+        model.eval()
+        psnr_list = []
+        ssim_list = []
+        original_imgs = []
+        enhanced_imgs = []
+        target_imgs = []
+        
+        logger.info("开始增强评估...")
+        
+        num_samples = self.config.get('num_samples', 50)
+        
+        with torch.no_grad():
+            for idx, batch in enumerate(dataloader):
+                # 适配不同的数据返回格式
+                if len(batch) == 3:
+                    img_tensor, det_target, enh_target = batch
+                elif len(batch) == 2:
+                    img_tensor, targets = batch
+                    # 从targets中提取增强目标
+                    enh_target = [t.get('enh_image', torch.zeros_like(img_tensor[i])) 
+                                 for i, t in enumerate(targets)]
+                    enh_target = torch.stack(enh_target)
+                else:
+                    logger.warning(f"错误的数据格式: 期望2或3个元素，得到{len(batch)}个")
+                    continue
+                
+                img = img_tensor.to(self.device)
+                out = model(img, training_mode=False)
+                
+                # 适配不同的输出键名
+                if 'enhanced_img' in out:
+                    enhanced = out['enhanced_img']
+                elif 'enhanced' in out:
+                    enhanced = out['enhanced']
+                else:
+                    logger.warning(f"模型输出中没有找到增强图像，可用键: {out.keys()}")
+                    continue
+                
+                # 转换为图像格式
+                for b in range(img.shape[0]):
+                    enhanced_img = (enhanced[b].cpu().numpy().transpose(1,2,0) * 255).astype(np.uint8)
+                    
+                    # 处理增强目标
+                    if isinstance(enh_target, torch.Tensor):
+                        target_img = (enh_target[b].cpu().numpy().transpose(1,2,0) * 255).astype(np.uint8)
+                    else:
+                        # 如果没有增强目标，使用原始图像作为参考
+                        target_img = (img_tensor[b].cpu().numpy().transpose(1,2,0) * 255).astype(np.uint8)
+                    
+                    # 确保图像尺寸一致
+                    if enhanced_img.shape != target_img.shape:
+                        target_img = cv2.resize(target_img, (enhanced_img.shape[1], enhanced_img.shape[0]))
+                    
+                    # 计算指标
+                    psnr_val = self.compute_psnr(target_img, enhanced_img)
+                    ssim_val = self.compute_ssim(target_img, enhanced_img)
+                    
+                    psnr_list.append(psnr_val)
+                    ssim_list.append(ssim_val)
+                    
+                    # 保存样本用于可视化
+                    if len(original_imgs) < 10:  # 只保存前10个样本用于可视化
+                        original_imgs.append(img_tensor[b].cpu())
+                        enhanced_imgs.append(enhanced[b].cpu())
+                        target_imgs.append(enh_target[b].cpu() if isinstance(enh_target, torch.Tensor) else None)
+                
+                if idx % 10 == 0:
+                    logger.info(f"处理样本 {idx}/{min(len(dataloader), num_samples)}: "
+                               f"PSNR={psnr_val:.2f}, SSIM={ssim_val:.3f}")
+                
+                if idx >= num_samples - 1:  # 限制评估数量
+                    break
+        
+        # 汇总结果
+        if len(psnr_list) > 0:
+            results = {
+                'psnr_mean': float(np.mean(psnr_list)),
+                'psnr_std': float(np.std(psnr_list)),
+                'ssim_mean': float(np.mean(ssim_list)),
+                'ssim_std': float(np.std(ssim_list)),
+                'num_samples': len(psnr_list),
+                'psnr_values': [float(x) for x in psnr_list],
+                'ssim_values': [float(x) for x in ssim_list]
+            }
+        else:
+            results = {
+                'psnr_mean': 0.0,
+                'psnr_std': 0.0,
+                'ssim_mean': 0.0,
+                'ssim_std': 0.0,
+                'num_samples': 0,
+                'psnr_values': [],
+                'ssim_values': []
+            }
+            logger.warning("没有有效样本进行评估")
+        
+        logger.info(f"增强评估完成: {len(psnr_list)} 个样本")
+        
+        # 绘制评估图表
+        viz_dir = output_dir / "visualizations"
+        viz_dir.mkdir(exist_ok=True)
+        
+        # 绘制指标图表
+        self.plot_enhancement_metrics(results, viz_dir / "enhancement_metrics.png")
+        
+        # 可视化增强结果
+        if original_imgs and enhanced_imgs:
+            self.visualize_enhancement_results(original_imgs, enhanced_imgs, target_imgs,
+                                             viz_dir, min(5, len(original_imgs)))
+        
+        return results
+
+def evaluate_detection(model, dataloader, eval_config: Dict[str, Any], output_dir: Path) -> Dict[str, Any]:
+    """检测评估入口函数"""
+    evaluator = DetectionEvaluator(eval_config)
+    return evaluator.evaluate(model, dataloader, output_dir)
+
+def evaluate_enhancement(model, dataloader, eval_config: Dict[str, Any], output_dir: Path) -> Dict[str, Any]:
+    """增强评估入口函数"""
+    evaluator = EnhancementEvaluator(eval_config)
+    return evaluator.evaluate(model, dataloader, output_dir)

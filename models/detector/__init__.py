@@ -1,3 +1,3 @@
-from .simple_detector import SimpleDetectorHead
+from .detector import ImprovedDetectorHead
 
-__all__ = ["SimpleDetectorHead"]
+__all__ = ["ImprovedDetectorHead"]

@@ -1,3 +1,3 @@
-from .tiny_backbone import TinyBackbone
+from .backbone import Backbone
 
-__all__ = ["TinyBackbone"]
+__all__ = ["Backbone"]

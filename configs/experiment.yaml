@@ -1,0 +1,103 @@
+# configs/experiment.yaml
+experiment:
+  name: "test"
+  version: "1.0"
+  description: "基于TrashCan数据集的多任务水下垃圾检测"
+  author: "你的团队"
+  created: "auto"
+
+# 🎯 新增训练模式配置
+training_mode: "simulate_pretrain"  # simulate_pretrain | load_pretrained
+pretrained_enhancer_path: ""  # 预训练权重路径，仅在load_pretrained模式下使用
+
+dataset:
+  name: "dataset"
+  train_path: "dataset/instance_version/instances_train_trashcan.json"
+  val_path: "dataset/instance_version/instances_val_trashcan.json"
+  train_images_root: "dataset/instance_version/train"
+  val_images_root: "dataset/instance_version/val"
+  input_size: [160, 160]
+  num_workers: 4
+  
+  classes:
+    - animal_crab 
+    - animal_eel
+    - animal_etc  
+    - animal_fish
+    - animal_shells
+    - animal_starfish
+    - plant
+    - rov
+    - trash_bag
+    - trash_bottle
+    - trash_can
+    - trash_branch
+    - trash_clothing
+    - trash_container
+    - trash_cup
+    - trash_net
+    - trash_pipe
+    - trash_rope
+    - trash_snack_wrapper
+    - trash_tarp
+    - trash_unknown_instance
+    - trash_wreckage
+
+  augmentation:
+    horizontal_flip: false
+    vertical_flip: false
+    rotation:
+      enabled: false
+      max_deg: 15
+    color_jitter:
+      enabled: true
+      brightness: 0.2
+      contrast: 0.2
+      saturation: 0.2
+      hue: 0.05
+
+model:
+  name: "underwater_garbage_detection"
+  input_channels: 3
+  num_classes: 1
+
+  backbone:
+    type: "shared_conv"
+    layers: [16, 32]
+    out_channels: 32
+
+  detector:
+    type: "improved_detector_head"
+    in_channels: 32
+    hidden_channels: 32
+    num_anchors: 1
+    activation: "silu"
+
+  enhancer:
+    type: "unet_enhancer"
+    in_channels: 3
+    base_features: 32
+    num_layers: 4
+
+  multitask:
+    # 🎯 简化配置：只保留必要的损失权重
+    enh_loss_weight: 0.3
+    consistency_weight: 0.05
+
+training:
+  epochs: 2
+  batch_size: 4
+  
+  # 🎯 简化：统一的优化器配置
+  optimizer:
+    type: "Adam"
+    lr: 0.0001
+    weight_decay: 0.0005
+
+evaluation:
+  iou_threshold: 0.3
+  num_visualize: 5
+
+logging:
+  log_interval: 100
+  save_checkpoint: true

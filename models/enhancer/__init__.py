@@ -1,3 +1,3 @@
-from .simple_enhancer import SimpleEnhancer
+from .enhancer import ImprovedEnhancer
 
-__all__ = ["SimpleEnhancer"]
+__all__ = ["ImprovedEnhancer"]
