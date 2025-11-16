@@ -55,13 +55,27 @@ class DetectionEvaluator:
         keep = (hmax == heatmap.unsqueeze(0).unsqueeze(0)).float()
         return heatmap * keep.squeeze()
     
-    def extract_predictions(self, obj_logits: torch.Tensor, box_reg: torch.Tensor) -> Tuple[List, List]:
-        """提取预测结果"""
+    def extract_predictions(self, obj_logits, box_reg) -> Tuple[List, List]:
+        """提取预测结果 - 修复多尺度支持"""
         detection_cfg = self.config.get('detection', {})
         heatmap_threshold = detection_cfg.get('heatmap_threshold', 0.3)
         nms_threshold = detection_cfg.get('nms_threshold', 0.5)
         use_regression = detection_cfg.get('use_regression', True)
         fixed_box_size = detection_cfg.get('fixed_box_size', 0.1)
+        
+        # 🎯 修复：处理多尺度 obj_logits
+        if isinstance(obj_logits, list):
+            # 使用最高分辨率的输出（通常是最后一个）
+            if len(obj_logits) == 0:
+                return [], []
+            obj_logits = obj_logits[-1]  # 选择最后一个尺度
+            # 如果 box_reg 也是列表，选择对应的尺度
+            if box_reg is not None and isinstance(box_reg, list) and len(box_reg) > 0:
+                box_reg = box_reg[-1]
+        
+        # 🎯 安全检查
+        if obj_logits is None:
+            return [], []
         
         batch_size = obj_logits.shape[0]
         pred_boxes_list = []
@@ -71,7 +85,11 @@ class DetectionEvaluator:
         heatmap = torch.sigmoid(obj_logits)
         
         for b in range(batch_size):
-            batch_heatmap = heatmap[b, 0]  # [H, W]
+            # 🎯 修复：确保正确获取热图
+            if heatmap.shape[1] > 0:  # 有多个通道
+                batch_heatmap = heatmap[b, 0]  # [H, W] - 使用第一个通道
+            else:
+                batch_heatmap = heatmap[b]  # 如果只有一个通道
             
             # 应用NMS
             if nms_threshold > 0:
@@ -107,18 +125,23 @@ class DetectionEvaluator:
             
             # 按置信度排序
             if len(scores) > 0:
-                sorted_indices = np.argsort(scores)[::-1]
+                # 🎯 修复：使用 torch 操作而不是 numpy
+                scores_tensor = torch.tensor(scores)
+                sorted_indices = torch.argsort(scores_tensor, descending=True)
                 max_predictions = detection_cfg.get('max_predictions_per_image', 10)
-                if max_predictions > 0:
+                if max_predictions > 0 and len(sorted_indices) > max_predictions:
                     sorted_indices = sorted_indices[:max_predictions]
-                boxes = np.array(boxes)[sorted_indices]
-                scores = np.array(scores)[sorted_indices]
+                
+                # 重新排序 boxes 和 scores
+                boxes = [boxes[i] for i in sorted_indices]
+                scores = [scores[i] for i in sorted_indices]
             else:
-                boxes = np.array([])
-                scores = np.array([])
+                boxes = []
+                scores = []
             
-            pred_boxes_list.append(boxes)
-            pred_scores_list.append(scores)
+            # 🎯 修复：转换为 numpy 数组（如果需要）
+            pred_boxes_list.append(np.array(boxes) if boxes else np.array([]))
+            pred_scores_list.append(np.array(scores) if scores else np.array([]))
         
         return pred_boxes_list, pred_scores_list
     

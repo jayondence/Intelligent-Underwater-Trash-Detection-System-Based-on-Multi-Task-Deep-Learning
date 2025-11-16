@@ -135,45 +135,14 @@ def load_existing_data_config():
     }
 
 def main():
-    parser = argparse.ArgumentParser(description='改进的训练脚本 - 与原有脚本兼容')
-    parser.add_argument('--use-old-config', action='store_true', 
-                       help='使用新的实验配置系统')
-    parser.add_argument('--old-config', type=str, default='configs/train.yaml',
-                       help='训练配置文件路径（向后兼容）')
-    args = parser.parse_args()
-    
-    # 🎯 关键兼容性设计：支持两种配置加载方式
-    if args.use_old_config:
-        # 保持与原有 train_multitask.py 相同的逻辑
-        import yaml
-        from pathlib import Path
+    # 使用新的统一配置系统
+    print("使用新的实验配置系统")
+    configs = get_config(use_experiment_config=True, create_exp_dir=False)  # 🎯 添加参数
+    full_config = configs['experiment']
         
-        # 加载原有配置
-        print("使用向后兼容的配置加载方式")
-        train_cfg = yaml.safe_load(Path(args.config).read_text())
-        data_cfg = yaml.safe_load(Path('configs/data.yaml').read_text())
-        model_cfg = yaml.safe_load(Path('configs/model.yaml').read_text())
-        
-        training_config = train_cfg.get('training', {})
-        dataset_config = data_cfg.get('dataset', {})
-        model_config = model_cfg.get('model', {})
-        
-        full_config = {
-            'experiment': {'name': 'backward_compatible', 'version': '1.0'},
-            'dataset': dataset_config,
-            'model': model_config,
-            'training': training_config
-        }
-                
-    else:
-        # 使用新的统一配置系统
-        print("使用新的实验配置系统")
-        configs = get_config(use_experiment_config=True, create_exp_dir=False)  # 🎯 添加参数
-        full_config = configs['experiment']
-        
-        dataset_config = configs['dataset']
-        model_config = configs['model']
-        training_config = configs['training']
+    dataset_config = configs['dataset']
+    model_config = configs['model']
+    training_config = configs['training']
 
     
     # 🎯 创建训练实验目录
@@ -198,11 +167,10 @@ def main():
     logger.info(f"使用设备: {device}")
     
     try:
-        # 🎯 数据加载 - 保持与原有代码完全兼容
+        # 🎯 数据加载 - 保持原有逻辑
         logger.info("加载数据集...")
         data_info = load_existing_data_config()
         
-        # 使用原有的数据集创建逻辑
         ds_train = MultiTaskDataset(
             annotations=data_info['train_annotations'],
             img_root=data_info['train_root'],
@@ -219,11 +187,10 @@ def main():
             classes=data_info['classes'],
             aug=False,
             enh_mode=data_info['enh_mode'],
-            num_samples=8  # 与原有代码一致
         )
         
-        # DataLoader - 保持原有参数
-        batch_size = training_config.get('batch_size', 2)
+        # DataLoader
+        batch_size = training_config.get('batch_size', 4)
         num_workers = data_info['num_workers']
         
         dl_train = DataLoader(ds_train, batch_size=batch_size, shuffle=True,
@@ -233,25 +200,42 @@ def main():
         
         logger.info(f"训练集: {len(ds_train)} 样本, 验证集: {len(ds_val)} 样本")
         
-        # 🎯 模型初始化 - 保持兼容
+        # 🎯 模型初始化 - 使用新的工厂函数
         logger.info("初始化模型...")
-        model = MultiTaskModel(cfg=model_config)
+        
+        # 从配置获取训练模式
+        training_mode = full_config.get('training_mode', 'simulate_pretrain')
+        pretrained_path = full_config.get('pretrained_enhancer_path', '')
+        
+        logger.info(f"训练模式: {training_mode}")
+        if training_mode == 'load_pretrained' and pretrained_path:
+            logger.info(f"预训练权重路径: {pretrained_path}")
+        else:
+            logger.info("未使用预训练权重")
+        
+        # 创建模型（自动处理预训练权重加载）
+        from models.multitask_model.model import create_multitask_model
+        model = create_multitask_model(
+            cfg=model_config,
+            training_mode=training_mode,
+            pretrained_path=pretrained_path
+        )
         model.to(device)
         
-        # 🎯 优化器 - 使用改进版本但保持兼容
-        optimizer = create_optimizer_improved(model, training_config)
-        
-        # 🎯 损失函数 - 保持原有接口
+        # 🎯 损失函数 - 使用稳定的监督损失
         criterion = MultiTaskLoss(cfg=model_config)
         
-        # 🎯 训练器 - 使用原有Trainer类（后续可以增强）
+        # 🎯 优化器
+        optimizer = create_optimizer_improved(model, training_config)
+        
+        # 🎯 训练器
         trainer = Trainer(
             model=model,
             optimizer=optimizer,
             criterion=criterion,
             device=device,
             log_interval=training_config.get('log_interval', 100),
-            save_dir=str(exp_dir / 'checkpoints')  # 使用实验目录
+            save_dir=str(exp_dir / 'checkpoints')
         )
         
         # 🎯 检查点管理器
@@ -262,6 +246,7 @@ def main():
         logger.info("开始训练循环...")
         epochs = training_config.get('epochs', 2)
         best_loss = float('inf')
+        
         
         for epoch in range(1, epochs + 1):
             logger.info(f"Epoch {epoch}/{epochs}")

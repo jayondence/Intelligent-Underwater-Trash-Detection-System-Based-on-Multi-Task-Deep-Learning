@@ -76,7 +76,7 @@ requirements.txt
 
 Prerequisites: Python 3.8+ (3.10 recommended), PyTorch compatible with your CUDA/CPU environment.
 
-Install dependencies and develop mode:
+### Install dependencies and develop mode:
 
 ```bash
 python -m venv .venv
@@ -85,35 +85,18 @@ pip install -r requirements.txt
 pip install -e .
 ```
 
-Run a basic training session (default configs):
+### Set the dataset
 
-```bash
-python scripts/train_multitask.py
-```
 
-Run the improved training entry (uses enhanced training utilities and experiment management):
+### Run the improved training entry (uses enhanced training utilities and experiment management):
 
 ```bash
 # Directly use the improved training entry
 python scripts/train_improved.py 
 
-# Or use with old methods to load a specific config file
-python scripts/train_improved.py ----use-old-config --config configs/train.yaml
 ```
 
-Evaluate detection performance:
-
-```bash
-python scripts/eval_detection.py --model_ckpt checkpoints/best_model.pth
-```
-
-Evaluate enhancement quality:
-
-```bash
-python scripts/eval_enhance.py --model_ckpt checkpoints/best_model.pth
-```
-
-Evaluate by unitied script:
+### Evaluate by unitied script:
 ```bash
 python scripts/evaluate_unified.py --model_ckpt checkpoints/best_model.pth
 

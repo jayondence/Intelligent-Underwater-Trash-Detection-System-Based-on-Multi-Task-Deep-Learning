@@ -73,7 +73,6 @@ def main():
     parser.add_argument('--eval-name', type=str, help='评估实验名称，如不指定则使用配置文件中的实验名')
     parser.add_argument('--eval-mode', choices=['detection', 'enhancement', 'both'], 
                        default='both', help='评估模式')
-    parser.add_argument('--num-samples', type=int, default=50, help='评估样本数量')
     args = parser.parse_args()
     
     # 🎯 配置加载
@@ -144,7 +143,6 @@ def main():
             classes=data_info['classes'],
             aug=False,
             enh_mode=data_info['enh_mode'],
-            num_samples=args.num_samples
         )
         
         batch_size = eval_config.get('evaluation', {}).get('batch_size', 2)
