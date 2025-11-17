@@ -1,5 +1,5 @@
 # losses/multitask_loss.py
-"""水下垃圾检测的多任务损失函数 - 稳定版本"""
+"""水下垃圾检测的多任务损失函数 - 适配三元组检测头"""
 
 from typing import List, Dict, Any
 import torch
@@ -27,8 +27,34 @@ class FocalLoss(nn.Module):
         else:
             return focal_loss
 
+class ClassificationLoss(nn.Module):
+    """分类损失函数"""
+    
+    def __init__(self, num_classes=22, reduction='mean'):
+        super().__init__()
+        self.num_classes = num_classes
+        self.reduction = reduction
+        self.criterion = nn.CrossEntropyLoss(reduction=reduction)
+        
+    def forward(self, inputs, targets):
+        B, C, H, W = inputs.shape
+        
+        # 将输入和目标重新形状
+        inputs_flat = inputs.permute(0, 2, 3, 1).contiguous().view(-1, C)
+        targets_flat = targets.squeeze(1).view(-1).long()
+        
+        # 只计算有目标的位置
+        valid_mask = targets_flat > 0
+        if valid_mask.sum() == 0:
+            return torch.tensor(0.0, device=inputs.device)
+            
+        valid_inputs = inputs_flat[valid_mask]
+        valid_targets = targets_flat[valid_mask] - 1
+        
+        return self.criterion(valid_inputs, valid_targets)
+
 class UnderwaterMultiTaskLoss(nn.Module):
-    """稳定的多任务损失函数"""
+    """稳定的多任务损失函数 - 完善配置读取"""
     
     def __init__(self, cfg: Dict[str, Any] = None):
         super().__init__()
@@ -36,25 +62,34 @@ class UnderwaterMultiTaskLoss(nn.Module):
         if cfg is None:
             cfg = {}
         
-        multitask_cfg = cfg.get('multitask', {})
+        # 🎯 正确读取配置层级
+        model_cfg = cfg.get('model', {})
+        multitask_cfg = model_cfg.get('multitask', {})
         
-        # 🎯 损失权重配置
+        # 🎯 从配置读取所有损失权重
         self.lambda_det = multitask_cfg.get('det_loss_weight', 1.0)
+        self.lambda_cls = multitask_cfg.get('cls_loss_weight', 0.5)
         self.lambda_enh = multitask_cfg.get('enh_loss_weight', 0.3)
         self.lambda_consistency = multitask_cfg.get('consistency_weight', 0.05)
         
-        # 🎯 初始化损失函数
-        self.det_criterion = FocalLoss(alpha=0.25, gamma=2.0)
+        # 🎯 从配置读取类别数
+        num_classes = model_cfg.get('num_classes', 22)
         
-        # 🎯 简化：只使用MSE损失确保稳定性
+        # 初始化损失函数
+        self.det_criterion = FocalLoss(alpha=0.25, gamma=2.0)
+        self.cls_criterion = ClassificationLoss(num_classes=num_classes)  # 🎯 使用配置的类别数
         self.enh_criterion = nn.MSELoss()
         self.consistency_criterion = nn.MSELoss()
+        
+        print(f"🎯 损失权重配置 - 检测: {self.lambda_det}, 分类: {self.lambda_cls}, "
+              f"增强: {self.lambda_enh}, 一致性: {self.lambda_consistency}")
 
     def forward(self, obj_logits: List[torch.Tensor], box_reg: torch.Tensor, 
                enh_pred: torch.Tensor, targets: List[dict], images: torch.Tensor = None,
-               original_features: List[torch.Tensor] = None, enhanced_features: List[torch.Tensor] = None):
+               original_features: List[torch.Tensor] = None, enhanced_features: List[torch.Tensor] = None,
+               cls_logits: List[torch.Tensor] = None):
         """
-        🎯 稳定的前向传播 - 保持接口完全兼容
+        🎯 适配三元组检测头的前向传播
         """
         # 设备处理
         if isinstance(obj_logits, list) and len(obj_logits) > 0:
@@ -67,31 +102,82 @@ class UnderwaterMultiTaskLoss(nn.Module):
         # 兼容性处理
         if not isinstance(obj_logits, list):
             obj_logits = [obj_logits]
+        if cls_logits is not None and not isinstance(cls_logits, list):
+            cls_logits = [cls_logits]
         
-        # === 1. 检测损失计算 ===
+        # === 损失计算 ===
         det_loss = self._compute_detection_loss(obj_logits, targets, device)
-        
-        # === 2. 增强损失计算 ===
-        # 🎯 关键修改：始终使用监督损失，确保训练稳定
+        cls_loss = self._compute_classification_loss(cls_logits, targets, device)
         enh_loss = self._compute_supervised_enhancement_loss(enh_pred, targets, device)
-        
-        # === 3. 特征一致性损失 ===
         consistency_loss = self._compute_consistency_loss(original_features, enhanced_features, device)
         
-        # === 4. 总损失计算 ===
+        # === 总损失计算 - 使用配置的权重 ===
         total_loss = (self.lambda_det * det_loss + 
+                     self.lambda_cls * cls_loss +
                      self.lambda_enh * enh_loss + 
                      self.lambda_consistency * consistency_loss)
         
         # 🎯 损失日志记录
         logs = {
             'detection': round(float(det_loss.item()), 6), 
+            'classification': round(float(cls_loss.item()), 6),
             'enhancement': round(float(enh_loss.item()), 6), 
             'consistency': round(float(consistency_loss.item()), 6),
             'total': round(float(total_loss.item()), 6)
         }
         
         return total_loss, logs
+
+    def _compute_classification_loss(self, cls_logits, targets, device):
+        """计算分类损失"""
+        if cls_logits is None or len(cls_logits) == 0:
+            return torch.tensor(0.0, device=device)
+        
+        # 创建分类目标
+        cls_targets = self._create_classification_targets(targets, [logit.shape for logit in cls_logits], device)
+        
+        cls_loss = 0
+        num_scales = 0
+        
+        for output, target in zip(cls_logits, cls_targets):
+            if output is not None and target is not None:
+                scale_loss = self.cls_criterion(output, target)
+                cls_loss += scale_loss
+                num_scales += 1
+        
+        return cls_loss / max(num_scales, 1)
+
+    def _create_classification_targets(self, targets, feature_shapes, device):
+        """为多尺度分类创建目标"""
+        cls_targets = []
+        
+        for i, feat_shape in enumerate(feature_shapes):
+            B, num_classes, H, W = feat_shape
+            # 创建分类目标，0表示背景，1~num_classes-1表示具体类别
+            cls_t = torch.zeros((B, 1, H, W), device=device, dtype=torch.long)
+            
+            for b in range(B):
+                boxes = targets[b].get('boxes', None)
+                labels = targets[b].get('labels', None)
+                
+                if boxes is None or len(boxes) == 0 or labels is None:
+                    continue
+                    
+                for box, label in zip(boxes, labels):
+                    if len(box) < 4:
+                        continue
+                        
+                    x1, y1, x2, y2 = box[:4]
+                    fx1, fy1 = max(0, int(x1 * W)), max(0, int(y1 * H))
+                    fx2, fy2 = min(W-1, int(x2 * W)), min(H-1, int(y2 * H))
+                    
+                    if fx2 > fx1 and fy2 > fy1:
+                        # 将类别标签填充到边界框区域
+                        cls_t[b, 0, fy1:fy2, fx1:fx2] = label.long()
+            
+            cls_targets.append(cls_t)
+        
+        return cls_targets
 
     def _compute_supervised_enhancement_loss(self, enh_pred, targets, device):
         """监督增强损失计算 - 使用数据加载器提供的增强目标"""
@@ -195,4 +281,4 @@ class UnderwaterMultiTaskLoss(nn.Module):
 # 保持向后兼容
 MultiTaskLoss = UnderwaterMultiTaskLoss
 
-__all__ = ["UnderwaterMultiTaskLoss", "MultiTaskLoss", "FocalLoss"]
+__all__ = ["UnderwaterMultiTaskLoss", "MultiTaskLoss", "FocalLoss", "ClassificationLoss"]

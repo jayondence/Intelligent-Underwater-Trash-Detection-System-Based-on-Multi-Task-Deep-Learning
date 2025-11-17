@@ -9,63 +9,12 @@ import logging
 # 使用绝对导入
 from configs import get_config
 from utils.logging import setup_logging, get_logger
-from utils.evaluation import evaluate_detection, evaluate_enhancement
+from utils.evaluation import evaluate_detection, evaluate_enhancement, generate_comprehensive_report
 from data.multitask_dataset import MultiTaskDataset, multitask_collate
 from models.multitask_model import MultiTaskModel
 from pathlib import Path
 import yaml
-
-def load_existing_data_config():
-    """
-    兼容性函数：加载现有数据配置
-    与训练脚本保持一致的数据加载逻辑
-    """
-    import json
-    import yaml
-    from pathlib import Path
-    
-    # 复制原有数据加载逻辑
-    cfg_path = 'configs/data.yaml'
-    cfg = yaml.safe_load(Path(cfg_path).read_text())
-    dcfg = cfg.get('dataset', {})
-    val_json = dcfg['val_path']
-    val_root = dcfg.get('val_images_root') or dcfg.get('images_root', '')
-    input_size = tuple(dcfg.get('input_size', [640, 640]))
-    
-    def build_annotations_from_coco(json_path):
-        with open(json_path, 'r', encoding='utf-8') as f:
-            coco = json.load(f)
-            id_to_name = {c['id']: c.get('name', str(c['id'])) for c in coco.get('categories', [])}
-            classes = [c.get('name', str(c['id'])) for c in coco.get('categories', [])]
-            img_items = {}
-            for img in coco.get('images', []):
-                file_name = img.get('file_name')
-                img_items[img['id']] = {'image_path': file_name, 'annotations': []}
-            for ann in coco.get('annotations', []):
-                img_id = ann['image_id']
-                if img_id not in img_items:
-                    continue
-                bbox = ann['bbox']
-                cat_name = id_to_name.get(ann['category_id'], 'other')
-                img_items[img_id]['annotations'].append({
-                    'bbox': bbox, 'category': cat_name, 'format': 'coco'
-                })
-            return list(img_items.values()), classes
-
-    val_annotations, classes_from_json = build_annotations_from_coco(val_json)
-    classes = cfg.get('classes') or classes_from_json or ['other']
-    
-    enh_mode = cfg.get('enhancement', {}).get('mode', 'hist_eq')
-    
-    return {
-        'val_annotations': val_annotations,
-        'val_root': val_root,
-        'input_size': input_size,
-        'classes': classes,
-        'enh_mode': enh_mode,
-        'num_workers': dcfg.get('num_workers', 4)
-    }
-
+from utils.load_dataset import load_existing_data_config
 
 def main():
     parser = argparse.ArgumentParser(description='统一评估脚本 - 检测和增强评估')
@@ -136,11 +85,16 @@ def main():
         logger.info("加载验证数据集...")
         data_info = load_existing_data_config()
         
+        # 🆕 获取类别名称列表
+        class_names = data_info['classes']
+        logger.info(f"数据集类别数量: {len(class_names)}")
+        logger.info(f"类别名: {class_names[:]}")
+        
         ds_val = MultiTaskDataset(
             annotations=data_info['val_annotations'],
             img_root=data_info['val_root'],
             input_size=data_info['input_size'],
-            classes=data_info['classes'],
+            classes=class_names,  # 🆕 使用获取的类别列表
             aug=False,
             enh_mode=data_info['enh_mode'],
         )
@@ -175,12 +129,14 @@ def main():
         # 🎯 执行评估
         all_results = {}
         
-        # 检测评估
+        # 检测评估 - 🆕 传递类别名称
         if args.eval_mode in ['detection', 'both']:
             logger.info("开始检测评估...")
-            det_results = evaluate_detection(
-                model, dl_val, eval_config, exp_dir
-            )
+            from utils.evaluation import DetectionEvaluator  # 🆕 直接导入类
+            
+            # 🆕 创建评估器时传入类别名称
+            det_evaluator = DetectionEvaluator(eval_config, class_names=class_names)
+            det_results = det_evaluator.evaluate(model, dl_val, exp_dir)
             all_results['detection'] = det_results
             
             # 输出检测结果
@@ -238,68 +194,6 @@ def main():
     except Exception as e:
         logger.error(f"评估过程中出现错误: {e}")
         raise
-
-def generate_comprehensive_report(results: dict, output_dir: Path):
-    """生成综合评估报告图表"""
-    import matplotlib.pyplot as plt
-    import numpy as np
-    
-    output_dir.mkdir(parents=True, exist_ok=True)
-    logger = get_logger('comprehensive_report')
-    
-    try:
-        # 创建综合性能图表
-        fig, axes = plt.subplots(1, 2, figsize=(15, 6))
-        fig.suptitle('Comprehensive Model Evaluation Report', fontsize=16, fontweight='bold')
-        
-        # 检测性能图表
-        if 'detection' in results:
-            det_metrics = results['detection']
-            det_data = {
-                'Precision': det_metrics['precision'],
-                'Recall': det_metrics['recall'],
-                'F1-Score': det_metrics['f1_score'],
-                'AP': det_metrics['AP']
-            }
-            
-            bars = axes[0].bar(det_data.keys(), det_data.values(), 
-                              color=['#3498db', '#2ecc71', '#e74c3c', '#f39c12'])
-            axes[0].set_title('Detection Performance')
-            axes[0].set_ylabel('Score')
-            axes[0].set_ylim(0, 1)
-            
-            # 在条形上添加数值
-            for bar, value in zip(bars, det_data.values()):
-                axes[0].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.01,
-                            f'{value:.3f}', ha='center', va='bottom')
-        
-        # 增强性能图表
-        if 'enhancement' in results:
-            enh_metrics = results['enhancement']
-            enh_data = {
-                'PSNR': enh_metrics['psnr_mean'],
-                'SSIM': enh_metrics['ssim_mean']
-            }
-            
-            bars = axes[1].bar(enh_data.keys(), enh_data.values(),
-                              color=['#9b59b6', '#1abc9c'])
-            axes[1].set_title('Enhancement Performance')
-            axes[1].set_ylabel('Score')
-            
-            # 在条形上添加数值
-            for bar, value in zip(bars, enh_data.values()):
-                axes[1].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.01,
-                            f'{value:.2f}', ha='center', va='bottom')
-        
-        plt.tight_layout()
-        report_path = output_dir / "comprehensive_report.png"
-        plt.savefig(report_path, dpi=300, bbox_inches='tight')
-        plt.close()
-        
-        logger.info(f"综合评估报告保存到: {report_path}")
-        
-    except Exception as e:
-        logger.error(f"生成综合报告时出错: {e}")
 
 if __name__ == '__main__':
     main()

@@ -20,13 +20,13 @@ class Trainer:
         self.log_interval = log_interval
         self.save_dir = Path(save_dir)
         self.save_dir.mkdir(exist_ok=True)
-        self.scheduler = scheduler
+        self.scheduler = scheduler  # 🎯 保存调度器
         
         # 更新：添加一致性损失记录
         self.history = {
             'train_total_loss': [], 'train_det_loss': [], 'train_enh_loss': [], 'train_consistency_loss': [],
             'val_total_loss': [], 'val_det_loss': [], 'val_enh_loss': [], 'val_consistency_loss': [],
-            'learning_rates': []
+            'learning_rates': []  # 🎯 记录学习率变化
         }
     
     def train_epoch(self, dataloader, epoch: int, log_interval) -> Dict[str, Any]:
@@ -50,9 +50,10 @@ class Trainer:
             outputs = self.model(imgs, training_mode=True)
             
             # 修正：使用正确的输出键名
-            obj_logits = outputs['obj_logits']  # 不是 det_logits
+            obj_logits = outputs['obj_logits']
+            cls_logits = outputs.get('cls_logits', [None])
             box_reg = outputs['box_reg']
-            enhanced_img = outputs['enhanced_img']  # 不是 enhanced
+            enhanced_img = outputs['enhanced_img']
             original_features = outputs.get('original_features')
             enhanced_features = outputs.get('enhanced_features')
 
@@ -64,7 +65,8 @@ class Trainer:
                 batch_targets, 
                 images=imgs,
                 original_features=original_features,
-                enhanced_features=enhanced_features
+                enhanced_features=enhanced_features,
+                cls_logits=cls_logits
             )
             loss.backward()
             self.optimizer.step()
@@ -82,10 +84,12 @@ class Trainer:
                 avg_enh = running_enh / (i + 1)
                 avg_consistency = running_consistency / (i + 1)
                 
+                # 🎯 显示当前学习率
+                current_lr = self.optimizer.param_groups[0]['lr']
                 print(f"Epoch {epoch} Iter {i+1}/{len(dataloader)} - "
                     f"Total: {avg_total:.4f} | Det: {avg_det:.4f} | "
                     f"Enh: {avg_enh:.4f} | Cons: {avg_consistency:.4f} | "
-                    f"Time: {elapsed:.1f}s")
+                    f"LR: {current_lr:.6f} | Time: {elapsed:.1f}s")
 
         # 记录epoch平均损失
         epoch_total = running_total / len(dataloader)
@@ -97,13 +101,17 @@ class Trainer:
         self.history['train_det_loss'].append(epoch_det)
         self.history['train_enh_loss'].append(epoch_enh)
         self.history['train_consistency_loss'].append(epoch_consistency)
-        self.history['learning_rates'].append(self.optimizer.param_groups[0]['lr'])
+        
+        # 🎯 记录学习率
+        current_lr = self.optimizer.param_groups[0]['lr']
+        self.history['learning_rates'].append(current_lr)
         
         return {
             'epoch_total_loss': round(float(epoch_total), 6),
             'epoch_det_loss': round(float(epoch_det), 6), 
             'epoch_enh_loss': round(float(epoch_enh), 6),
-            'epoch_consistency_loss': round(float(epoch_consistency), 6)
+            'epoch_consistency_loss': round(float(epoch_consistency), 6),
+            'learning_rate': round(float(current_lr), 8)  # 🎯 返回学习率
         }
     
     def validate_epoch(self, val_dataloader, epoch: int):
@@ -128,12 +136,12 @@ class Trainer:
                 
                 # 修正：使用正确的输出键名
                 obj_logits = outputs['obj_logits']
+                cls_logits = outputs.get('cls_logits', [None])  # 适配可能没有cls_logits的情况
                 box_reg = outputs['box_reg']
                 enhanced_img = outputs['enhanced_img']
                 original_features = outputs.get('original_features')
                 enhanced_features = outputs.get('enhanced_features')
                 
-                # 修正：传入所有参数
                 loss, logs = self.criterion(
                     obj_logits, 
                     box_reg, 
@@ -141,7 +149,8 @@ class Trainer:
                     batch_targets,
                     images=imgs,
                     original_features=original_features,
-                    enhanced_features=enhanced_features
+                    enhanced_features=enhanced_features,
+                    cls_logits=cls_logits  # 新增参数
                 )
                 
                 running_total += logs.get('total', loss.item())

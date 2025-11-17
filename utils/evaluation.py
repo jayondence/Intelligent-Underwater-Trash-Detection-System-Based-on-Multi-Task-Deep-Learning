@@ -7,10 +7,6 @@ from pathlib import Path
 from typing import Dict, List, Any, Tuple
 import cv2
 import matplotlib.pyplot as plt
-import seaborn as sns
-from matplotlib.patches import Rectangle
-from sklearn.metrics import precision_recall_curve, average_precision_score
-import pandas as pd
 
 from .logging import get_logger
 
@@ -19,9 +15,13 @@ logger = get_logger(__name__)
 class DetectionEvaluator:
     """检测评估器 - 封装检测评估逻辑"""
     
-    def __init__(self, eval_config: Dict[str, Any]):
+    def __init__(self, eval_config: Dict[str, Any], class_names: List[str] = None):
         self.config = eval_config
         self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        
+        # 🆕 新增：类别名称配置
+        self.class_names = class_names or [f"class_{i}" for i in range(22)]  # 默认值
+        logger.info(f"检测评估器初始化: {len(self.class_names)} 个类别")
         
     @staticmethod
     def calculate_iou(boxA: List[float], boxB: List[float]) -> float:
@@ -80,6 +80,7 @@ class DetectionEvaluator:
         batch_size = obj_logits.shape[0]
         pred_boxes_list = []
         pred_scores_list = []
+        pred_classes_list = []  # 🆕 新增：预测类别列表
         
         # 应用sigmoid获取热图
         heatmap = torch.sigmoid(obj_logits)
@@ -104,10 +105,21 @@ class DetectionEvaluator:
             
             boxes = []
             scores = []
+            class_indices = []  # 🆕 新增：存储类别索引
             
             for idx in pred_indices:
                 y, x = idx[0].item(), idx[1].item()
                 confidence = nms_heatmap[y, x].item()
+
+                # 🆕 新增：这里假设是单类别检测，如果是多类别需要修改
+                # 当前配置中 num_classes=1，所以所有预测都是同一类别
+                # class_idx = 0  # 单类别检测的默认类别索引
+                
+                # 如果是多类别检测，需要根据obj_logits的通道数确定类别
+                if obj_logits.shape[1] > 1:  # 多类别
+                     class_idx = torch.argmax(obj_logits[b, :, y, x]).item()
+                else:  # 单类别
+                     class_idx = 0
                 
                 # 基于热图位置生成边界框
                 cx = x / W
@@ -122,6 +134,7 @@ class DetectionEvaluator:
                 
                 boxes.append([x1, y1, x2, y2])
                 scores.append(confidence)
+                class_indices.append(class_idx)  # 🆕 存储类别索引
             
             # 按置信度排序
             if len(scores) > 0:
@@ -132,27 +145,39 @@ class DetectionEvaluator:
                 if max_predictions > 0 and len(sorted_indices) > max_predictions:
                     sorted_indices = sorted_indices[:max_predictions]
                 
-                # 重新排序 boxes 和 scores
+                # 重新排序 boxes、scores 和 class_indices
                 boxes = [boxes[i] for i in sorted_indices]
                 scores = [scores[i] for i in sorted_indices]
+                class_indices = [class_indices[i] for i in sorted_indices]  # 🆕 排序类别索引
             else:
                 boxes = []
                 scores = []
+                class_indices = []
             
             # 🎯 修复：转换为 numpy 数组（如果需要）
             pred_boxes_list.append(np.array(boxes) if boxes else np.array([]))
             pred_scores_list.append(np.array(scores) if scores else np.array([]))
+            pred_classes_list.append(np.array(class_indices) if class_indices else np.array([]))  # 🆕
         
-        return pred_boxes_list, pred_scores_list
+        return pred_boxes_list, pred_scores_list, pred_classes_list  # 🆕 返回三个值
     
     def compute_metrics(self, all_gts: List, all_preds: List) -> Dict[str, Any]:
-        """计算检测指标"""
+        """计算检测指标 - 修复版本"""
         iou_threshold = self.config.get('iou_threshold', 0.3)
+        
+        # 🆕 正确适配新的all_preds格式
+        if all_preds and len(all_preds[0]) == 3:
+            # 新格式：只使用 boxes 和 scores 进行指标计算
+            all_preds_for_metrics = [(preds, scores) for preds, scores, _ in all_preds]
+        else:
+            # 旧格式：直接使用
+            all_preds_for_metrics = all_preds
         
         tp, fp, total_gt = 0, 0, 0
         matched_pairs = []
         
-        for i, (gts, (preds, scores)) in enumerate(zip(all_gts, all_preds)):
+        # 🆕 使用适配后的数据进行计算
+        for i, (gts, (preds, scores)) in enumerate(zip(all_gts, all_preds_for_metrics)):
             total_gt += len(gts)
             gt_matched = np.zeros(len(gts), dtype=bool)
             
@@ -160,8 +185,9 @@ class DetectionEvaluator:
             if len(preds) > 0:
                 sorted_indices = np.argsort(scores)[::-1]
                 sorted_preds = preds[sorted_indices]
+                sorted_scores = scores[sorted_indices]
                 
-                for pred_idx, pred_box in enumerate(sorted_preds):
+                for pred_idx, (pred_box, pred_score) in enumerate(zip(sorted_preds, sorted_scores)):
                     best_iou = 0.0
                     best_gt_idx = -1
                     
@@ -175,7 +201,7 @@ class DetectionEvaluator:
                     if best_iou >= iou_threshold and best_gt_idx != -1:
                         tp += 1
                         gt_matched[best_gt_idx] = True
-                        matched_pairs.append((i, best_gt_idx, pred_idx, best_iou))
+                        matched_pairs.append((i, best_gt_idx, pred_idx, best_iou, pred_score))
                     else:
                         fp += 1
             else:
@@ -286,58 +312,133 @@ class DetectionEvaluator:
         plt.close()
         logger.info(f"检测评估图表保存到: {save_path}")
     
-    def visualize_sample_detections(self, images: List[torch.Tensor], pred_boxes_list: List, 
-                              gt_boxes_list: List, save_dir: Path, num_samples: int = 5):
-        """可视化样本检测结果"""
+    def visualize_sample_detections(self, images: List[torch.Tensor], 
+                          pred_boxes_list: List, 
+                          pred_scores_list: List,   
+                          pred_classes_list: List, 
+                          gt_boxes_list: List, 
+                          gt_classes_list: List,    
+                          save_dir: Path, 
+                          num_samples: int = 5):
+        """可视化样本检测结果 - 使用配置的类别名称"""
         save_dir.mkdir(parents=True, exist_ok=True)
+
+        # 🆕 使用初始化时传入的类别名称
+        class_names = self.class_names
+        
+        # 🆕 定义类别颜色映射
+        class_colors = [
+            (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255),
+            (0, 255, 255), (128, 0, 0), (0, 128, 0), (0, 0, 128), (128, 128, 0),
+            (128, 0, 128), (0, 128, 128), (192, 192, 192), (128, 128, 128),
+            (255, 165, 0), (255, 192, 203), (165, 42, 42), (238, 130, 238),
+            (106, 90, 205), (255, 127, 80), (60, 179, 113), (30, 144, 255)
+        ]
+
+        # 🆕 如果类别数量超过颜色数量，循环使用颜色
+        if len(class_names) > len(class_colors):
+            logger.warning(f"类别数量({len(class_names)})超过颜色数量，将循环使用颜色")
+            # 扩展颜色列表
+            while len(class_colors) < len(class_names):
+                class_colors.extend(class_colors)
+            class_colors = class_colors[:len(class_names)]
         
         for i in range(min(num_samples, len(images))):
-            # 正确处理 Tensor 到 numpy 的转换
+            # 图像处理代码保持不变...
             if isinstance(images[i], torch.Tensor):
                 img_tensor = images[i]
-                # 反标准化和转换到 numpy
-                if img_tensor.dim() == 3:
-                    # [C, H, W] -> [H, W, C]
-                    img_np = img_tensor.cpu().numpy().transpose(1, 2, 0)
-                    # 如果图像被标准化了，需要反标准化
-                    if img_np.max() <= 1.0:
-                        img_np = (img_np * 255).astype(np.uint8)
-                    else:
-                        img_np = img_np.astype(np.uint8)
+                img_np = img_tensor.cpu().numpy().transpose(1, 2, 0)
+                if img_np.max() <= 1.0:
+                    img_np = (img_np * 255).astype(np.uint8)
                 else:
-                    continue
+                    img_np = img_np.astype(np.uint8)
             else:
                 img_np = images[i]
             
-            # 创建副本
             vis_img = img_np.copy()
             H, W = vis_img.shape[:2]
             
-            # 绘制预测框（红色）
+            # 🆕 绘制预测框（带类别标签和置信度）
             pred_boxes = pred_boxes_list[i] if i < len(pred_boxes_list) else []
-            for box in pred_boxes:
+            pred_scores = pred_scores_list[i] if i < len(pred_scores_list) else []
+            pred_classes = pred_classes_list[i] if i < len(pred_classes_list) else []
+            
+            # 🆕 绘制预测框（使用实际的类别名称）
+            for idx, box in enumerate(pred_boxes):
                 x1, y1, x2, y2 = box
                 x1, x2 = int(x1 * W), int(x2 * W)
                 y1, y2 = int(y1 * H), int(y2 * H)
-                cv2.rectangle(vis_img, (x1, y1), (x2, y2), (0, 0, 255), 2)
+                
+                # 获取类别信息
+                class_idx = int(pred_classes[idx]) if idx < len(pred_classes) else 0
+                confidence = pred_scores[idx] if idx < len(pred_scores) else 0.0
+                
+                # 🆕 使用配置的类别名称
+                if class_idx < len(class_names):
+                    class_name = class_names[class_idx]
+                else:
+                    class_name = f"unknown_{class_idx}"  # 保护机制
+                    
+                color = class_colors[class_idx % len(class_colors)]
+                
+                # 绘制边界框
+                cv2.rectangle(vis_img, (x1, y1), (x2, y2), color, 2)
+                
+                # 🆕 添加类别标签和置信度
+                label = f"{class_name}: {confidence:.2f}"
+                label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)[0]
+                
+                # 标签背景
+                cv2.rectangle(vis_img, (x1, y1 - label_size[1] - 5), 
+                            (x1 + label_size[0], y1), color, -1)
+                # 标签文字
+                cv2.putText(vis_img, label, (x1, y1 - 5), 
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
             
-            # 绘制真实框（绿色）
+            # 🆕 绘制真实框（只带类别标签）
             gt_boxes = gt_boxes_list[i] if i < len(gt_boxes_list) else []
-            for box in gt_boxes:
+            gt_classes = gt_classes_list[i] if i < len(gt_classes_list) else []
+            
+            # 🆕 绘制真实框（使用实际的类别名称）
+            for idx, box in enumerate(gt_boxes):
                 x1, y1, x2, y2 = box
                 x1, x2 = int(x1 * W), int(x2 * W)
                 y1, y2 = int(y1 * H), int(y2 * H)
-                cv2.rectangle(vis_img, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                
+                # 获取真实框类别
+                class_idx = int(gt_classes[idx]) if idx < len(gt_classes) else 0
+                
+                # 🆕 使用配置的类别名称
+                if class_idx < len(class_names):
+                    class_name = class_names[class_idx]
+                else:
+                    class_name = f"unknown_{class_idx}"  # 保护机制
+                    
+                color = (0, 255, 0)  # 真实框统一用绿色
+                
+                # 绘制边界框
+                cv2.rectangle(vis_img, (x1, y1), (x2, y2), color, 2)
+                
+                # 🆕 添加类别标签（真实框没有置信度）
+                label = f"GT: {class_name}"
+                label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)[0]
+                
+                # 标签背景
+                cv2.rectangle(vis_img, (x1, y2), 
+                            (x1 + label_size[0], y2 + label_size[1] + 5), color, -1)
+                # 标签文字
+                cv2.putText(vis_img, label, (x1, y2 + label_size[1]), 
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
             
-            # 保存图像（注意颜色通道转换）
+            # 保存图像（代码保持不变）
             save_path = save_dir / f"detection_sample_{i}.png"
-            if vis_img.shape[-1] == 3:  # RGB 图像
+            if vis_img.shape[-1] == 3:
                 vis_img_bgr = cv2.cvtColor(vis_img, cv2.COLOR_RGB2BGR)
                 cv2.imwrite(str(save_path), vis_img_bgr)
             else:
                 cv2.imwrite(str(save_path), vis_img)
         
-        logger.info(f"检测样本可视化保存到: {save_dir}")
+        logger.info(f"增强版检测样本可视化保存到: {save_dir} (使用 {len(class_names)} 个类别)")
     
     def evaluate(self, model, dataloader, output_dir: Path) -> Dict[str, Any]:
         """执行检测评估"""
@@ -345,6 +446,7 @@ class DetectionEvaluator:
         all_gts = []
         all_preds = []
         all_images = []  # 保存原始图像张量用于可视化
+        all_gt_classes = []  # 🆕 新增：存储真实框的类别
         
         logger.info("开始检测评估...")
         
@@ -365,50 +467,66 @@ class DetectionEvaluator:
                 img = img_tensor.to(self.device)
                 outputs = model(img, training_mode=False)
                 
-                # 提取预测
+                # 提取预测 - 🆕 接收三个返回值
                 if 'obj_logits' in outputs and 'box_reg' in outputs:
                     obj_logits = outputs['obj_logits']
                     box_reg = outputs['box_reg']
                     
-                    pred_boxes_list, pred_scores_list = self.extract_predictions(obj_logits, box_reg)
+                    pred_boxes_list, pred_scores_list, pred_classes_list = self.extract_predictions(obj_logits, box_reg)  # 🆕
                 else:
                     logger.warning(f"跳过批次 {batch_idx}: 无检测输出")
                     continue
-                
+            
                 # 处理每个样本
                 for b in range(img.shape[0]):
                     # 获取真实标注
                     gt_boxes = np.array([])
-                    if b < len(det_target) and 'boxes' in det_target[b]:
+                    gt_classes = np.array([])  # 🆕 新增：真实框类别
+                    
+                    if b < len(det_target) and 'boxes' in det_target[b] and 'labels' in det_target[b]:
+                        # 边界框
                         gt_data = det_target[b]['boxes']
                         if isinstance(gt_data, torch.Tensor):
                             gt_boxes = gt_data.cpu().numpy()
                         elif isinstance(gt_data, (list, np.ndarray)):
                             gt_boxes = np.array(gt_data)
+                        
+                        # 🆕 新增：获取真实框类别
+                        gt_labels = det_target[b]['labels']
+                        if isinstance(gt_labels, torch.Tensor):
+                            gt_classes = gt_labels.cpu().numpy()
+                        elif isinstance(gt_labels, (list, np.ndarray)):
+                            gt_classes = np.array(gt_labels)
                     
-                    # 确保gt_boxes是二维数组
+                    # 确保数组维度正确
                     if gt_boxes.ndim == 1 and len(gt_boxes) == 4:
                         gt_boxes = gt_boxes.reshape(1, -1)
+                        gt_classes = gt_classes.reshape(1) if gt_classes.size > 0 else np.array([])  # 🆕
                     elif gt_boxes.ndim == 1:
                         gt_boxes = np.array([])
+                        gt_classes = np.array([])
                     
                     # 获取预测
                     if b < len(pred_boxes_list):
                         pred_boxes = pred_boxes_list[b]
                         pred_scores = pred_scores_list[b]
+                        pred_classes = pred_classes_list[b]  # 🆕 预测类别
                     else:
                         pred_boxes = np.array([])
                         pred_scores = np.array([])
+                        pred_classes = np.array([])
                     
                     # 确保pred_boxes是二维数组
                     if pred_boxes.ndim == 1 and len(pred_boxes) == 4:
                         pred_boxes = pred_boxes.reshape(1, -1)
+                        pred_classes = pred_classes.reshape(1) if pred_classes.size > 0 else np.array([])  # 🆕
                     elif pred_boxes.ndim == 1:
                         pred_boxes = np.array([])
+                        pred_classes = np.array([])
                     
                     all_gts.append(gt_boxes)
-                    all_preds.append((pred_boxes, pred_scores))
-                    # 保存原始图像张量
+                    all_preds.append((pred_boxes, pred_scores, pred_classes))  # 🆕 三个值
+                    all_gt_classes.append(gt_classes)  # 🆕 存储真实类别
                     all_images.append(img_tensor[b].cpu())
                 
                 if batch_idx % 10 == 0:
@@ -422,8 +540,8 @@ class DetectionEvaluator:
             # 计算指标
             metrics = self.compute_metrics(all_gts, all_preds)
             
-            # 输出统计
-            total_preds = sum(len(preds) for preds, _ in all_preds)
+            # 🆕 修复：正确统计预测框数量（三元组解包）
+            total_preds = sum(len(preds) for preds, _, _ in all_preds)  # 🆕 改为三个下划线
             total_gts = sum(len(gts) for gts in all_gts)
             
             logger.info(f"检测评估完成: {len(all_gts)} 个样本")
@@ -436,12 +554,26 @@ class DetectionEvaluator:
             # 绘制指标图表
             self.plot_detection_metrics(metrics, viz_dir / "detection_metrics.png")
             
-            # 可视化样本检测结果
-            pred_boxes_only = [preds for preds, _ in all_preds]
-            self.visualize_sample_detections(all_images, pred_boxes_only, all_gts, 
-                                        viz_dir, num_visualize)
+            # 🆕 修改：传递类别信息给可视化方法
+            pred_boxes_only = [preds for preds, _, _ in all_preds]  # 🆕 解包三个值
+            pred_scores_only = [scores for _, scores, _ in all_preds]  # 🆕
+            pred_classes_only = [classes for _, _, classes in all_preds]  # 🆕
+            
+            # 可视化样本检测结果 - 🆕 传递更多参数
+            self.visualize_sample_detections(
+                all_images, 
+                pred_boxes_only, 
+                pred_scores_only,  # 🆕 新增
+                pred_classes_only, # 🆕 新增
+                all_gts, 
+                all_gt_classes,    # 🆕 新增
+                viz_dir,           # 🆕 修复：传递正确的保存目录
+                num_visualize
+            )
             
             return metrics
+            
+
 
 class EnhancementEvaluator:
     """增强评估器 - 封装增强评估逻辑"""
@@ -750,6 +882,68 @@ class EnhancementEvaluator:
                                              viz_dir, min(5, len(original_imgs)))
         
         return results
+
+def generate_comprehensive_report(results: dict, output_dir: Path):
+    """生成综合评估报告图表"""
+    import matplotlib.pyplot as plt
+    import numpy as np
+    
+    output_dir.mkdir(parents=True, exist_ok=True)
+    logger = get_logger('comprehensive_report')
+    
+    try:
+        # 创建综合性能图表
+        fig, axes = plt.subplots(1, 2, figsize=(15, 6))
+        fig.suptitle('Comprehensive Model Evaluation Report', fontsize=16, fontweight='bold')
+        
+        # 检测性能图表
+        if 'detection' in results:
+            det_metrics = results['detection']
+            det_data = {
+                'Precision': det_metrics['precision'],
+                'Recall': det_metrics['recall'],
+                'F1-Score': det_metrics['f1_score'],
+                'AP': det_metrics['AP']
+            }
+            
+            bars = axes[0].bar(det_data.keys(), det_data.values(), 
+                              color=['#3498db', '#2ecc71', '#e74c3c', '#f39c12'])
+            axes[0].set_title('Detection Performance')
+            axes[0].set_ylabel('Score')
+            axes[0].set_ylim(0, 1)
+            
+            # 在条形上添加数值
+            for bar, value in zip(bars, det_data.values()):
+                axes[0].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.01,
+                            f'{value:.3f}', ha='center', va='bottom')
+        
+        # 增强性能图表
+        if 'enhancement' in results:
+            enh_metrics = results['enhancement']
+            enh_data = {
+                'PSNR': enh_metrics['psnr_mean'],
+                'SSIM': enh_metrics['ssim_mean']
+            }
+            
+            bars = axes[1].bar(enh_data.keys(), enh_data.values(),
+                              color=['#9b59b6', '#1abc9c'])
+            axes[1].set_title('Enhancement Performance')
+            axes[1].set_ylabel('Score')
+            
+            # 在条形上添加数值
+            for bar, value in zip(bars, enh_data.values()):
+                axes[1].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.01,
+                            f'{value:.2f}', ha='center', va='bottom')
+        
+        plt.tight_layout()
+        report_path = output_dir / "comprehensive_report.png"
+        plt.savefig(report_path, dpi=300, bbox_inches='tight')
+        plt.close()
+        
+        logger.info(f"综合评估报告保存到: {report_path}")
+        
+    except Exception as e:
+        logger.error(f"生成综合报告时出错: {e}")
 
 def evaluate_detection(model, dataloader, eval_config: Dict[str, Any], output_dir: Path) -> Dict[str, Any]:
     """检测评估入口函数"""

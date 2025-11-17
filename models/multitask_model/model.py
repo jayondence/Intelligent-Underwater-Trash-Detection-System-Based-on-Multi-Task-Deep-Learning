@@ -1,10 +1,10 @@
-"""重构的多任务模型 - 保持接口兼容，整合预训练权重加载"""
+"""重构的多任务模型 - 充分利用配置信息"""
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import os
 from models.detector.detector import ImprovedDetectorHead
-from models.enhancer.enhancer import ImprovedEnhancer  # 使用改进的增强头
+from models.enhancer.enhancer import ImprovedEnhancer
 
 class CollaborativeMultiTaskModel(nn.Module):
     def __init__(self, cfg=None, training_mode="simulate_pretrain", pretrained_path=None):
@@ -14,34 +14,44 @@ class CollaborativeMultiTaskModel(nn.Module):
             cfg = {}
             
         self.cfg = cfg
-        model_cfg = cfg.get('model', {})
-        backbone_cfg = cfg.get('backbone', {})
-        detector_cfg = cfg.get('detector', {})
-        enhancer_cfg = cfg.get('enhancer', {})
+        self.training_mode = training_mode
         
-        # 🎯 使用加强的Backbone
+        # 🎯 正确读取配置层级
+        model_cfg = cfg.get('model', {})
+        backbone_cfg = model_cfg.get('backbone', {})
+        detector_cfg = model_cfg.get('detector', {})
+        enhancer_cfg = model_cfg.get('enhancer', {})
+        
+        # 🎯 从配置获取关键参数
+        self.num_classes = model_cfg.get('num_classes', 22)
+        input_channels = model_cfg.get('input_channels', 3)
+        
+        # 🎯 使用加强的Backbone - 传递所有配置参数
         from models.backbone.backbone import Backbone
         self.backbone = Backbone(
-            in_channels=3,
+            in_channels=input_channels,
             features=backbone_cfg.get('base_features', 16)
         )
         
-        # 🎯 检测头 - 适配backbone输出通道
-        detector_in_ch = self.backbone.out_channels  # 自动获取backbone输出通道
+        # 🎯 检测头 - 使用配置的所有参数
+        detector_in_ch = self.backbone.out_channels
         self.detector = ImprovedDetectorHead(
             in_ch=detector_in_ch,
             hidden_ch=detector_cfg.get('hidden_channels', 64),
-            num_anchors=detector_cfg.get('num_anchors', 3)
+            num_anchors=detector_cfg.get('num_anchors', 1),
+            num_classes=self.num_classes,
+            dropout_rate=detector_cfg.get('dropout_rate', 0.1)
         )
         
-        # 🎯 增强头 - 使用改进版本，输入共享特征
+        # 🎯 增强头 - 使用配置的所有参数
         self.enhancer = ImprovedEnhancer(
             in_channels=detector_in_ch,  # 使用backbone输出通道数
-            features=enhancer_cfg.get('base_features', 32)
+            features=enhancer_cfg.get('base_features', 32),
+            use_residual=enhancer_cfg.get('use_residual', True)
         )
         
-        # 🎯 特征适配层 - 确保兼容性
-        self.feature_adapter = nn.Identity()  # 现在不需要适配，因为通道匹配
+        # 🎯 特征适配层
+        self.feature_adapter = nn.Identity()
         
         # 🎯 加载预训练增强器权重
         if training_mode == "load_pretrained" and pretrained_path:
@@ -52,8 +62,22 @@ class CollaborativeMultiTaskModel(nn.Module):
         if os.path.exists(pretrained_path):
             try:
                 pretrained_state = torch.load(pretrained_path)
-                self.enhancer.load_state_dict(pretrained_state)
-                print(f"✅ 成功加载预训练增强器权重: {pretrained_path}")
+                # 🎯 兼容性加载：只加载匹配的权重
+                enhancer_state = self.enhancer.state_dict()
+                
+                # 过滤出匹配的权重
+                matched_weights = {}
+                for k, v in pretrained_state.items():
+                    if k in enhancer_state and enhancer_state[k].shape == v.shape:
+                        matched_weights[k] = v
+                
+                if matched_weights:
+                    enhancer_state.update(matched_weights)
+                    self.enhancer.load_state_dict(enhancer_state)
+                    print(f"✅ 成功加载预训练增强器权重: {len(matched_weights)}/{len(enhancer_state)} 参数")
+                else:
+                    print("⚠️ 没有找到匹配的预训练权重")
+                    
             except Exception as e:
                 print(f"⚠️ 预训练权重加载失败: {e}")
         else:
@@ -83,37 +107,40 @@ class CollaborativeMultiTaskModel(nn.Module):
         shared_features = self.extract_shared_features(x)
         final_shared_feat = shared_features[-1]
         
-        # 🎯 检测分支 - 接口兼容
+        # 🎯 检测分支
         det_feat = self.feature_adapter(final_shared_feat)
-        obj_logits, box_reg = self.detector(det_feat)
+        obj_logits, cls_logits, box_reg = self.detector(det_feat)
         
         # 🎯 增强分支 - 使用共享特征和原始图像
-        enhanced_img = self.enhancer(final_shared_feat, x)  # 传入原始图像用于残差连接
+        enhanced_img = self.enhancer(final_shared_feat, x)
         
-        # 🎯 训练模式返回额外信息 - 接口兼容
+        # 🎯 训练模式返回额外信息
         if training_mode:
             # 对增强后的图像也提取特征（用于一致性损失）
             enhanced_features = self.extract_shared_features(enhanced_img.detach())
             
             return {
-                'obj_logits': [obj_logits],  # 保持列表格式兼容
+                'obj_logits': [obj_logits],
+                'cls_logits': [cls_logits],
                 'box_reg': box_reg, 
                 'enhanced_img': enhanced_img,
                 'original_features': shared_features,
-                'enhanced_features': enhanced_features
+                'enhanced_features': enhanced_features,
+                'num_classes': self.num_classes  # 🎯 传递类别数信息
             }
         else:
             return {
-                'obj_logits': [obj_logits],  # 保持列表格式兼容
+                'obj_logits': [obj_logits],
+                'cls_logits': [cls_logits],
                 'box_reg': box_reg,
-                'enhanced_img': enhanced_img
+                'enhanced_img': enhanced_img,
+                'num_classes': self.num_classes  # 🎯 传递类别数信息
             }
 
 # 🎯 保持向后兼容的工厂函数
 def create_multitask_model(cfg=None, training_mode="simulate_pretrain", pretrained_path=None):
     """
     创建多任务模型的工厂函数
-    保持与原有直接实例化的兼容性
     """
     return CollaborativeMultiTaskModel(cfg, training_mode, pretrained_path)
 

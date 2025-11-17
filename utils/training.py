@@ -1,57 +1,77 @@
-# utils/training.py
-"""训练相关工具函数 - 新增文件"""
+from configs import get_config
+from utils.logging import setup_logging, get_logger
 import torch
-import numpy as np
-from typing import Dict, Any, List
-from .logging import get_logger
 
-logger = get_logger(__name__)
-
-def setup_training_environment(config: Dict[str, Any]):
-    """设置训练环境"""
-    # 设置随机种子
-    seed = config.get('training', {}).get('seed', 42)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed(seed)
+def create_optimizer_improved(model, training_config):
+    """
+    创建优化器的改进版本 - 支持更多选项但保持兼容
+    """
+    optim_config = training_config.get('optimizer', {})
+    optim_type = optim_config.get('type', 'Adam').lower()
+    lr = float(optim_config.get('lr', 0.001))
     
-    # 设备设置
-    device_config = config.get('training', {}).get('device', 'auto')
-    if device_config == 'auto':
-        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    logger = get_logger(__name__)
+    
+    # 支持更多优化器，但默认使用原有逻辑
+    if optim_type == 'adam':
+        optimizer = torch.optim.Adam(
+            model.parameters(), 
+            lr=lr,
+            weight_decay=float(optim_config.get('weight_decay', 0))
+        )
+    elif optim_type == 'sgd':
+        optimizer = torch.optim.SGD(
+            model.parameters(),
+            lr=lr,
+            momentum=float(optim_config.get('momentum', 0.9)),
+            weight_decay=float(optim_config.get('weight_decay', 0))
+        )
     else:
-        device = torch.device(device_config)
+        # 回退到原有默认行为
+        optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+        logger.warning(f"未知优化器类型: {optim_type}, 使用默认Adam")
     
-    logger.info(f"训练环境: 设备={device}, 随机种子={seed}")
-    return device
+    logger.info(f"创建优化器 - 类型: {optim_type}, 学习率: {lr}")
+    return optimizer
 
-def calculate_learning_rate(optimizer):
-    """计算当前学习率"""
-    for param_group in optimizer.param_groups:
-        return param_group['lr']
-    return 0.0
-
-def check_gradients(model, logger=None):
-    """检查梯度状态"""
-    if logger is None:
+def create_scheduler_improved(optimizer, training_config):
+    """
+    创建学习率调度器 - 新增功能
+    """
+    scheduler_config = training_config.get('scheduler', {})
+    enabled = scheduler_config.get('enabled', False)
+    
+    if not enabled:
         logger = get_logger(__name__)
+        logger.info("学习率调度器未启用")
+        return None
     
-    total_norm = 0.0
-    has_nan = False
-    num_params = 0
+    scheduler_type = scheduler_config.get('type', 'StepLR').lower()
     
-    for name, param in model.named_parameters():
-        if param.grad is not None:
-            param_norm = param.grad.data.norm(2)
-            total_norm += param_norm.item() ** 2
-            num_params += 1
-            
-            if torch.isnan(param.grad).any():
-                has_nan = True
-                logger.warning(f"梯度包含NaN: {name}")
+    if scheduler_type == 'steplr':
+        step_size = scheduler_config.get('step_size', 10)
+        gamma = scheduler_config.get('gamma', 0.1)
+        scheduler = torch.optim.lr_scheduler.StepLR(
+            optimizer, 
+            step_size=step_size, 
+            gamma=gamma
+        )
+        logger.info(f"创建StepLR调度器 - step_size: {step_size}, gamma: {gamma}")
     
-    if num_params > 0:
-        total_norm = total_norm ** 0.5
-        logger.info(f"梯度范数: {total_norm:.6f}, 参数数量: {num_params}")
+    elif scheduler_type == 'reducelronplateau':
+        factor = scheduler_config.get('factor', 0.1)
+        patience = scheduler_config.get('patience', 10)
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer,
+            mode='min',
+            factor=factor,
+            patience=patience,
+            verbose=True
+        )
+        logger.info(f"创建ReduceLROnPlateau调度器 - factor: {factor}, patience: {patience}")
     
-    return total_norm, has_nan
+    else:
+        logger.warning(f"未知调度器类型: {scheduler_type}, 使用默认StepLR")
+        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=10, gamma=0.1)
+    
+    return scheduler
