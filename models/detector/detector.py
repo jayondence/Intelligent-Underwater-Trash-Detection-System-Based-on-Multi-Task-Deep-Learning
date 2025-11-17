@@ -1,5 +1,4 @@
-"""优化的检测头模块 - 保持接口兼容"""
-
+"""优化的检测头模块 - 支持配置参数"""
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -17,35 +16,42 @@ class ConvBNSiLU(nn.Module):
         return self.act(self.bn(self.conv(x)))
 
 class ImprovedDetectorHead(nn.Module):
-    """改进的检测头 - 适配加强的Backbone"""
+    """改进的检测头 - 支持配置参数"""
     
-    def __init__(self, in_ch=32, hidden_ch=None, num_anchors=1, **kwargs):
+    def __init__(self, in_ch=32, hidden_ch=None, num_anchors=1, num_classes=22, dropout_rate=0.1, **kwargs):
         super().__init__()
         
-        # 🎯 动态计算特征增强通道数，适配不同backbone输出
+        self.num_classes = num_classes
+        self.dropout_rate = dropout_rate
+        
+        # 🎯 动态计算特征增强通道数
         if hidden_ch is not None:
             enhanced_ch = hidden_ch
         else:
-            # 根据输入通道数自适应计算
-            enhanced_ch = max(in_ch // 2, 64)  # 确保最小通道数
+            enhanced_ch = max(in_ch // 2, 64)
         
-        # 特征增强模块 - 适配更强的backbone特征
+        # 🎯 特征增强模块 - 使用配置的dropout率
         self.feature_enhance = nn.Sequential(
             ConvBNSiLU(in_ch, enhanced_ch, 3),
             ConvBNSiLU(enhanced_ch, enhanced_ch, 3),
-            nn.Dropout(0.1),
-            ConvBNSiLU(enhanced_ch, in_ch, 1),  # 降维回原始通道数
+            nn.Dropout(dropout_rate),  # 🎯 使用配置的dropout率
+            ConvBNSiLU(enhanced_ch, in_ch, 1),
         )
         
-        # 🎯 多任务预测头 - 保持原有接口
+        # 🎯 多任务预测头
         self.obj_branch = nn.Sequential(
             ConvBNSiLU(in_ch, in_ch//2, 1),
-            nn.Conv2d(in_ch//2, num_anchors, 1)    # 物体性预测
+            nn.Conv2d(in_ch//2, num_anchors, 1)
+        )
+
+        self.cls_branch = nn.Sequential(
+            ConvBNSiLU(in_ch, in_ch//2, 1),
+            nn.Conv2d(in_ch//2, num_classes, 1)  # 🎯 使用配置的类别数
         )
         
         self.box_branch = nn.Sequential(
             ConvBNSiLU(in_ch, in_ch//2, 1),
-            nn.Conv2d(in_ch//2, 4, 1)              # 边界框回归 (x, y, w, h)
+            nn.Conv2d(in_ch//2, 4, 1)
         )
         
         # 权重初始化
@@ -64,21 +70,17 @@ class ImprovedDetectorHead(nn.Module):
     
     def forward(self, feat):
         """
-        前向传播 - 保持接口完全兼容
-        参数:
-            feat: 输入特征图 [B, C, H, W]
-        返回:
-            obj_logits: 物体性预测 [B, 1, H, W]
-            box_reg: 边界框回归 [B, 4, H, W]
+        前向传播
         """
         # 特征增强
         enhanced_feat = self.feature_enhance(feat)
         
-        # 多分支预测 - 接口完全兼容
+        # 多分支预测
         obj_logits = self.obj_branch(enhanced_feat)
+        cls_logits = self.cls_branch(enhanced_feat)
         box_reg = self.box_branch(enhanced_feat)
         
-        return obj_logits, box_reg
+        return obj_logits, cls_logits, box_reg
 
 # 🎯 保持向后兼容
 SimpleDetectorHead = ImprovedDetectorHead
