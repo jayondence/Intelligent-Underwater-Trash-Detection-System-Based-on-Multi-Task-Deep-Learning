@@ -27,7 +27,7 @@ class CollaborativeMultiTaskModel(nn.Module):
         input_channels = model_cfg.get('input_channels', 3)
         
         # 🎯 使用加强的Backbone - 传递所有配置参数
-        from models.backbone.backbone import Backbone
+        from models.backbone.shared_encoder import Backbone
         self.backbone = Backbone(
             in_channels=input_channels,
             features=backbone_cfg.get('base_features', 16)
