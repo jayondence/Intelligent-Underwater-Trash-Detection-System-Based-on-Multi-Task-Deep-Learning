@@ -1,61 +1,60 @@
-# scripts/train_improved.py - 添加调度器支持
-"""改进的训练脚本 - 添加学习率调度器支持"""
 import argparse
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 import logging
 
-# 使用绝对导入（不再需要 sys.path.append）
 from configs import get_config
 from utils.logging import setup_logging, get_logger
 from data.multitask_dataset import MultiTaskDataset, multitask_collate
 from engines.trainer import Trainer
 from losses.multitask_loss import MultiTaskLoss
-from models import MultiTaskModel
 from utils.training import create_optimizer_improved, create_scheduler_improved
 from utils.load_dataset import load_existing_data_config
 
 def main():
-    # 使用新的统一配置系统
     print("使用新的实验配置系统")
-    configs = get_config(use_experiment_config=True, create_exp_dir=True)  # 🎯 创建实验目录
-    full_config = configs['experiment']
-        
-    # 🎯 正确获取配置部分
+    configs = get_config(use_experiment_config=True, create_exp_dir=True)
+    # 兼容两种返回格式：优先取 'experiment'，否则直接用根
+    full_config = configs.get('experiment', configs)
+
+
+    # 配置切片
     dataset_config = full_config.get('dataset', {})
     model_config = full_config.get('model', {})
     training_config = full_config.get('training', {})
     logging_config = full_config.get('logging', {})
+    exp_meta = full_config.get('experiment', {})
 
     
-     # 🎯 创建训练实验目录
+    # 创建实验目录
     from utils.experiment import ExperimentManager
     exp_manager = ExperimentManager()
     exp_dir = exp_manager.create_experiment(
         config=full_config,
         experiment_type='train',
-        experiment_name=full_config['experiment']['name'],
-        version=full_config['experiment']['version']
+        experiment_name=exp_meta.get('name', 'default_exp'),
+        version=exp_meta.get('version', 'v0')
     )
-    
-    # 🎯 初始化日志系统
+
+    # 初始化日志系统
     setup_logging(exp_dir=exp_dir, level=logging.INFO)
     logger = get_logger('train_improved')
-    
     logger.info(f"实验目录: {exp_dir}")
-    logger.info(f"模型配置: {model_config.get('name', 'unknown')}")
     logger.info(f"类别数: {model_config.get('num_classes', 'unknown')}")
-    
-    # 设备设置
+    logger.info("模型输入应为 [0,1] 浮点，增强分支会与原图做残差融合；如有标准化，请在进入模型前反标准化或在损失前反标准化。")
+
+    # 设备
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    if torch.cuda.is_available():
+        torch.backends.cudnn.benchmark = True
     logger.info(f"使用设备: {device}")
 
     try:
-        # 🎯 数据加载 - 保持原有逻辑
+        # 数据加载
         logger.info("加载数据集...")
         data_info = load_existing_data_config()
-        
+
         ds_train = MultiTaskDataset(
             annotations=data_info['train_annotations'],
             img_root=data_info['train_root'],
@@ -64,105 +63,135 @@ def main():
             aug=data_info['aug_enabled'],
             enh_mode=data_info['enh_mode']
         )
-        
         ds_val = MultiTaskDataset(
-            annotations=data_info['val_annotations'], 
+            annotations=data_info['val_annotations'],
             img_root=data_info['val_root'],
             input_size=data_info['input_size'],
             classes=data_info['classes'],
             aug=False,
             enh_mode=data_info['enh_mode'],
         )
-        
+
         # DataLoader
         batch_size = training_config.get('batch_size', 4)
-        num_workers = data_info['num_workers']
-        
-        dl_train = DataLoader(ds_train, batch_size=batch_size, shuffle=True,
-                             num_workers=num_workers, collate_fn=multitask_collate)
-        dl_val = DataLoader(ds_val, batch_size=batch_size, shuffle=False,
-                           num_workers=num_workers, collate_fn=multitask_collate)
-        
+        num_workers = data_info.get('num_workers', 4)
+        dl_train = DataLoader(
+            ds_train,
+            batch_size=batch_size,
+            shuffle=True,
+            num_workers=num_workers,
+            pin_memory=True,
+            persistent_workers=(num_workers > 0),
+            collate_fn=multitask_collate,
+            drop_last=False
+        )
+        dl_val = DataLoader(
+            ds_val,
+            batch_size=batch_size,
+            shuffle=False,
+            num_workers=num_workers,
+            pin_memory=True,
+            persistent_workers=(num_workers > 0),
+            collate_fn=multitask_collate,
+            drop_last=False
+        )
+
         logger.info(f"训练集: {len(ds_train)} 样本, 验证集: {len(ds_val)} 样本")
-        
-        # 🎯 模型初始化 - 传递完整配置
+
+        # 模型初始化
         logger.info("初始化模型...")
-        
-        # 从配置获取训练模式
-        training_mode = full_config.get('training_mode', 'simulate_pretrain')
-        pretrained_path = full_config.get('pretrained_enhancer_path', '')
-        
-        logger.info(f"训练模式: {training_mode}")
+        # 从 training 节读取训练模式与增强器预训练路径
+        training_mode = training_config.get('training_mode', 'simulate_pretrain')
+        pretrained_path = training_config.get('enhancer_pretrained_path', None)
         if training_mode == 'load_pretrained' and pretrained_path:
-            logger.info(f"预训练权重路径: {pretrained_path}")
-        
-        # 🎯 关键修改：传递完整配置而不是model_config
+            logger.info(f"增强器预训练权重路径: {pretrained_path}")
+
+        # 统一使用 create_multitask_model（与前面 model.py 对齐）
         from models.multitask_model.model import create_multitask_model
         model = create_multitask_model(
-            cfg=full_config,  # 🎯 传递完整配置
+            cfg=full_config,
             training_mode=training_mode,
             pretrained_path=pretrained_path
-        )
-        model.to(device)
-        
-        # 🎯 损失函数 - 传递完整配置
-        criterion = MultiTaskLoss(cfg=full_config)  # 🎯 传递完整配置
-        
-        # 🎯 优化器
+        ).to(device)
+
+        for name in ['backbone','neck','det_head','enhancer']:
+            mod = getattr(model, name, None)
+            if isinstance(mod, nn.Module):
+                n = sum(p.numel() for p in mod.parameters() if p.requires_grad)
+                print(f"[DEBUG] Trainable params in {name}: {n}")
+        # 损失函数
+        # MultiTaskLoss 内部读取 full_config['loss']，包含 enhancer 的 L1 + 感知损失配置
+        criterion = MultiTaskLoss(cfg=full_config)
+
+        print(1)
+
+    
+        from utils.training import unwrap_model # 下面第2步会给出新版 unwrap_model
+        print("[DEBUG] raw model type:", type(model))
+        um = unwrap_model(model)
+        print("[DEBUG] unwrapped model type:", type(um))
+        print("[DEBUG] is nn.Module:", isinstance(um, nn.Module))
+        #print("[DEBUG] top-level children:", [n for n,_ in um.named_children()])
+        print("[DEBUG] total params:", sum(p.numel() for p in um.parameters()))
+        print("[DEBUG] trainable params:", sum(p.numel() for p in um.parameters() if p.requires_grad))
+        for k in ["backbone","neck","det_head","enhancer"]:
+            v = getattr(um, k, None)
+        print(f"[DEBUG] has {k}?:", isinstance(v, nn.Module), "->", type(v))
+        # 优化器与调度器
         optimizer = create_optimizer_improved(model, training_config)
-        
-        # 🎯 新增：学习率调度器
         scheduler = create_scheduler_improved(optimizer, training_config)
-        
-        # 🎯 训练器 - 传递调度器
+
+        # 训练器
+        from pathlib import Path
+        ckpt_dir = Path(exp_dir) / 'checkpoints'
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+
         trainer = Trainer(
             model=model,
             optimizer=optimizer,
             criterion=criterion,
             device=device,
             log_interval=training_config.get('log_interval', 100),
-            save_dir=str(exp_dir / 'checkpoints'),
-            scheduler=scheduler  # 🎯 新增调度器参数
+            save_dir=str(ckpt_dir),
+            scheduler=scheduler
         )
-        
-        # 🎯 检查点管理器 - 使用配置的保存间隔
+
+        # 检查点管理
         from utils.checkpoint import CheckpointManager
         checkpoint_interval = logging_config.get('checkpoint_interval', 5)
         checkpoint_manager = CheckpointManager(
-            exp_dir / 'checkpoints',
+            ckpt_dir,
             checkpoint_interval=checkpoint_interval
         )
 
-        # 🎯 训练循环 - 保持原有逻辑
+        # 训练循环
         logger.info("开始训练循环...")
         epochs = training_config.get('epochs', 2)
         best_loss = float('inf')
-        
+
         for epoch in range(1, epochs + 1):
             logger.info(f"Epoch {epoch}/{epochs}")
-            
-            # 训练和验证
-            train_stats = trainer.train_epoch(dl_train, epoch, log_interval=100)
+
+            train_stats = trainer.train_epoch(dl_train, epoch, log_interval=training_config.get('log_interval', 100))
             val_stats = trainer.validate_epoch(dl_val, epoch)
-            
-            logger.info(f"Epoch {epoch}: 训练损失 {train_stats['epoch_total_loss']:.4f}, "
-                       f"验证损失 {val_stats['val_total_loss']:.4f}")
-            
-            # 🎯 新增：学习率调度器步进
+
+            tr_loss = float(train_stats.get('epoch_total_loss', 0.0))
+            va_loss = float(val_stats.get('val_total_loss', 0.0))
+            logger.info(f"Epoch {epoch}: 训练损失 {tr_loss:.4f}, 验证损失 {va_loss:.4f}")
+
+            # 调度器步进
             if scheduler is not None:
                 if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
-                    scheduler.step(val_stats['val_total_loss'])
+                    scheduler.step(va_loss)
                 else:
                     scheduler.step()
-                
                 current_lr = optimizer.param_groups[0]['lr']
                 logger.info(f"当前学习率: {current_lr:.6f}")
-            
-            # 保存最佳模型（与原有逻辑一致）
-            val_loss = val_stats.get('val_total_loss', float('inf'))
-            if val_loss < best_loss:
-                best_loss = val_loss
-                best_path = exp_dir / 'checkpoints' / "best_model.pth"
+
+            # 保存最佳
+            if va_loss < best_loss:
+                best_loss = va_loss
+                best_path = ckpt_dir / "best_model.pth"
                 torch.save({
                     'epoch': epoch,
                     'model_state': model.state_dict(),
@@ -171,35 +200,33 @@ def main():
                     'train_stats': train_stats,
                     'val_stats': val_stats,
                     'best_loss': best_loss,
-                    'config': full_config  # 🎯 保存配置信息
+                    'config': full_config
                 }, best_path)
                 logger.info(f"保存最佳模型: {best_path} (损失: {best_loss:.4f})")
 
-            # 🎯 保存训练结果到实验管理
+            # 保存日志与检查点
             exp_manager.save_training_result(exp_dir, epoch, train_stats, val_stats)
-
-            # 🎯 使用检查点管理器保存模型（支持间隔保存）
-            is_best = val_loss < best_loss
             checkpoint_manager.save_checkpoint(
-                model, optimizer, epoch, 
+                model, optimizer, epoch,
                 train_stats, val_stats,
-                is_best=is_best,
-                scheduler=scheduler,  # 🎯 保存调度器状态
+                is_best=(va_loss <= best_loss),
+                scheduler=scheduler,
                 additional_info={
                     'experiment_dir': str(exp_dir),
-                    'config': full_config  # 🎯 保存配置信息
+                    'config': full_config
                 }
             )
-        
+
         logger.info("训练完成!")
-        
-        # 保存训练曲线到visualizations目录
-        trainer.plot_training_curves(save_path=exp_dir / 'visualizations' / 'training_curves.png')
-        logger.info(f"训练曲线已保存: {exp_dir / 'visualizations' / 'training_curves.png'}")
-        
+        # 训练曲线
+        vis_dir = (Path(exp_dir) / 'visualizations')
+        vis_dir.mkdir(parents=True, exist_ok=True)
+        trainer.plot_training_curves(save_path=vis_dir / 'training_curves.png')
+        logger.info(f"训练曲线已保存: {vis_dir / 'training_curves.png'}")
+
     except Exception as e:
+        logger = get_logger('train_improved')
         logger.error(f"训练过程中出现错误: {e}")
         raise
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

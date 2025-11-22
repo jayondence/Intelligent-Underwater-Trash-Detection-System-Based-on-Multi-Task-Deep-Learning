@@ -43,30 +43,34 @@ dataset:
     - trash_unknown_instance
     - trash_wreckage
 
+
 model:
-  # 🎯 基础配置
-  name: "collaborative_multitask_model"
-  input_channels: 3
   num_classes: 22
   
-  # 🎯 Backbone配置
   backbone:
-    type: "enhanced_conv"
-    base_features: 16
-    out_channels: 128  # 16*8=128，与backbone.py中一致
+    pretrained: true
+    freeze_stages: [] # 先冻结浅层，稳态微调
   
-  # 🎯 检测头配置
   detector:
-    type: "improved_detector_head"
-    hidden_channels: 64
-    num_anchors: 1
-    dropout_rate: 0.1
+    num_anchors: 3
   
-  # 🎯 增强头配置
   enhancer:
-    type: "improved_enhancer"
-    base_features: 32
+    input_key: p3
+    in_channels: 256
+    skip_key: c1
+    skip_c1_channels: 256
+    base_channels: 32
+    num_upsamples: 3
     use_residual: true
+    residual_scale_init: 0.1
+  
+loss:
+  enhancer:
+    use_perceptual: true
+    l1_weight: 1.0
+    perceptual_weight: 1.0
+    perceptual_layers: ['relu1_2','relu2_2','relu3_4','relu4_4']
+    layer_weights: [1.0, 0.5, 0.25, 0.125]
   
   # 🎯 多任务损失权重配置
   multitask:
@@ -79,6 +83,7 @@ training:
   epochs: 2
   batch_size: 4
   log_interval: 100
+  train_modules: ['neck', 'det_head', 'enhancer']
   
   # 🎯 优化器配置
   optimizer:
@@ -88,7 +93,7 @@ training:
   
   # 🎯 学习率调度器
   scheduler:
-    enabled: false
+    enabled: true
     type: "StepLR"
     step_size: 10
     gamma: 0.1

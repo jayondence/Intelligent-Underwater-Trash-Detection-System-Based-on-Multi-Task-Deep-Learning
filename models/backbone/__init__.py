@@ -1,3 +1,3 @@
-from .shared_encoder import Backbone
+from .shared_encoder import SharedEncoder
 
-__all__ = ["Backbone"]
+__all__ = ["SharedEncoder"]
