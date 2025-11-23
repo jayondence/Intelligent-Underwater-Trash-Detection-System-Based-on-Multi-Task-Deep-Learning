@@ -10,8 +10,8 @@ from models.enhancer.enhancer import ImprovedEnhancer
 
 class CollaborativeMultiTaskModel(nn.Module):
 
-    def init(self, cfg, pretrained_path,training_mode="simulate_pretrain",**kwargs):
-        super().init()
+    def __init__(self, cfg, pretrained_path,training_mode="simulate_pretrain",**kwargs):
+        super().__init__()
         if cfg is None:
             cfg = kwargs.get('cfg') or kwargs.get('config') or kwargs.get('config_dict') or {}
             self.cfg = cfg
@@ -97,7 +97,12 @@ class CollaborativeMultiTaskModel(nn.Module):
         else:
             print(f"Enhancer pretrained not found: {pretrained_path}")
 
-    def forward(self, x: torch.Tensor, return_aux: bool = False):
+    def forward(self, x: torch.Tensor, return_aux: bool = False, training_mode: bool = None):
+# 向后兼容：如果传了 training_mode，就用它来控制 return_aux
+        if training_mode is not None:
+            return_aux = bool(training_mode)
+
+        
         # Backbone
         feats = self.backbone(x)  # {'c1','c2','c3','c4'}
 
@@ -107,23 +112,15 @@ class CollaborativeMultiTaskModel(nn.Module):
         # Detect Head
         preds = self.det_head(neck_out)  # list: [p3_out, p4_out, p5_out]
 
-        # Enhancer 输入选择
+        # Enhancer 输入与 skip 同之前...
         if self.enh_in_key == 'p3':
-            enh_in = neck_out['p3']           # [B,256,H/8,W/8]
+            enh_in = neck_out['p3']
         elif self.enh_in_key == 'c2':
-            enh_in = feats['c2']              # [B,512,H/8,W/8]
+            enh_in = feats['c2']
         else:
             enh_in = neck_out['p3']
         enh_in = self.enh_adapter(enh_in)
-
-        # 跳跃连接（c1）
-        skip = {}
-        if self.enh_skip_key == 'c1' and 'c1' in feats:
-            skip['c1'] = feats['c1']          # [B,256,H/4,W/4]
-        else:
-            skip['c1'] = None
-
-        # Enhanced image（要求 original_img 为 [0,1]）
+        skip = {'c1': feats.get('c1', None)}
         enhanced_img = self.enhancer(enh_in, original_img=x, skip_features=skip)
 
         if not return_aux:
@@ -133,7 +130,6 @@ class CollaborativeMultiTaskModel(nn.Module):
                 'num_classes': self.num_classes
             }
 
-        # 可选一致性：增强图再过一遍编码器
         with torch.no_grad():
             enhanced_feats = self.backbone(enhanced_img.detach())
 
@@ -151,13 +147,26 @@ class CollaborativeMultiTaskModel(nn.Module):
         }
 
 def create_multitask_model(cfg=None, training_mode="simulate_pretrain", pretrained_path=None):
+    last_err = None
+    # 1) 先用关键字
     try:
-    # 关键字参数调用，避免旧签名位置参数不兼容
-        return CollaborativeMultiTaskModel(cfg,pretrained_path,training_mode)
+        m = CollaborativeMultiTaskModel(cfg=cfg, training_mode=training_mode, pretrained_path=pretrained_path)
+        assert isinstance(m, nn.Module)
+        return m
     except TypeError as e:
-        print(f"[Factory Fallback] {e}; trying legacy no-arg init.")
-    # 兜底：旧版只接收 self 的类仍能初始化，至少让训练跑起来
-        return CollaborativeMultiTaskModel()
+        print(f"[Factory] Keyword init failed: {e}")
+        last_err = e
+    # 2) 再用位置参数（按你打印的签名顺序）
+    try:
+        m = CollaborativeMultiTaskModel(cfg, pretrained_path, training_mode)
+        assert isinstance(m, nn.Module)
+        return m
+    except TypeError as e2:
+        print(f"[Factory] Positional init failed: {e2}")
+        raise RuntimeError(
+    "Both keyword and positional init failed for CollaborativeMultiTaskModel. "
+    "Please align constructor signature."
+    ) from (e2 or last_err)
     
 
 __all__= ["MultiTaskModel", "create_multitask_model"]

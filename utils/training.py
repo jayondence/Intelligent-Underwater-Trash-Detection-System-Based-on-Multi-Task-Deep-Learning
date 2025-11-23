@@ -2,21 +2,15 @@ from utils.logging import get_logger
 import torch
 import torch.nn as nn
 
-def unwrap_model(model):
-
-    m = model
-    # 先剥 DataParallel/DDP
-    if isinstance(m, (nn.DataParallel, nn.parallel.DistributedDataParallel)):
-        m = m.module
-    # 继续剥常见外壳
-        changed = True
-        while changed:
-            changed = False
-            for attr in ("model", "module", "net"):
-                if hasattr(m, attr) and isinstance(getattr(m, attr), nn.Module):
-                    m = getattr(m, attr)
-                    changed = True
-                    return m
+def unwrap_model(model: nn.Module) -> nn.Module:
+# 针对 DDP/DP 包裹的模型，返回内部 module
+    if isinstance(model, (nn.DataParallel, nn.parallel.DistributedDataParallel)):
+        return model.module
+# 若模型本身就是 nn.Module，直接返回
+    if isinstance(model, nn.Module):
+        return model
+# 否则记录错误并抛异常，避免返回 None
+        raise TypeError(f"unwrap_model: 输入对象不是 nn.Module，实际类型为 {type(model)}")
 
 def _resolve_attr(root, dotted_name):
 

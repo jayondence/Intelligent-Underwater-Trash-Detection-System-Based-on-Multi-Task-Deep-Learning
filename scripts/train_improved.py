@@ -102,7 +102,7 @@ def main():
         logger.info("初始化模型...")
         # 从 training 节读取训练模式与增强器预训练路径
         training_mode = training_config.get('training_mode', 'simulate_pretrain')
-        pretrained_path = training_config.get('enhancer_pretrained_path', None)
+        pretrained_path = training_config.get('pretrained_enhancer_path', None)
         if training_mode == 'load_pretrained' and pretrained_path:
             logger.info(f"增强器预训练权重路径: {pretrained_path}")
 
@@ -126,17 +126,17 @@ def main():
         print(1)
 
     
-        from utils.training import unwrap_model # 下面第2步会给出新版 unwrap_model
-        print("[DEBUG] raw model type:", type(model))
-        um = unwrap_model(model)
-        print("[DEBUG] unwrapped model type:", type(um))
-        print("[DEBUG] is nn.Module:", isinstance(um, nn.Module))
-        #print("[DEBUG] top-level children:", [n for n,_ in um.named_children()])
-        print("[DEBUG] total params:", sum(p.numel() for p in um.parameters()))
-        print("[DEBUG] trainable params:", sum(p.numel() for p in um.parameters() if p.requires_grad))
-        for k in ["backbone","neck","det_head","enhancer"]:
-            v = getattr(um, k, None)
-        print(f"[DEBUG] has {k}?:", isinstance(v, nn.Module), "->", type(v))
+        # from utils.training import unwrap_model # 下面第2步会给出新版 unwrap_model
+        # print("[DEBUG] raw model type:",`` type(model))
+        # um = unwrap_model(model)
+        # print("[DEBUG] unwrapped model type:", type(um))
+        # print("[DEBUG] is nn.Module:", isinstance(um, nn.Module))
+        # #print("[DEBUG] top-level children:", [n for n,_ in um.named_children()])
+        # print("[DEBUG] total params:", sum(p.numel() for p in um.parameters()))
+        # print("[DEBUG] trainable params:", sum(p.numel() for p in um.parameters() if p.requires_grad))
+        # for k in ["backbone","neck","det_head","enhancer"]:
+        #     v = getattr(um, k, None)
+        # print(f"[DEBUG] has {k}?:", isinstance(v, nn.Module), "->", type(v))
         # 优化器与调度器
         optimizer = create_optimizer_improved(model, training_config)
         scheduler = create_scheduler_improved(optimizer, training_config)
