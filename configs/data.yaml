@@ -1,10 +1,10 @@
 # Data configuration for multi-task underwater debris project
 dataset:
-  name: "dataset"
-  train_path: "dataset/instance_version/instances_train_trashcan.json" # placeholder: replace with actual path
-  val_path: "dataset/instance_version/instances_val_trashcan.json"      # placeholder: replace with actual path
-  train_images_root: "dataset/instance_version/train"
-  val_images_root: "dataset/instance_version/val"              # placeholder: images root folder
+  name: "TrashCan"
+  train_path: "TrashCan_dataset/instance_version/instances_train_trashcan.json" # placeholder: replace with actual path
+  val_path: "TrashCan_dataset/instance_version/instances_val_trashcan.json"      # placeholder: replace with actual path
+  train_images_root: "TrashCan_dataset/instance_version/train"
+  val_images_root: "TrashCan_dataset/instance_version/val"              # placeholder: images root folder
   input_size: [160, 160]
   num_workers: 4
 

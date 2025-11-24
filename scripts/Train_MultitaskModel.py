@@ -4,13 +4,12 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 import logging
 
-from configs import get_config
+from utils.config_loader import get_config
 from utils.logging import setup_logging, get_logger
-from data.multitask_dataset import MultiTaskDataset, multitask_collate
-from engines.trainer import Trainer
+from engines.multitask_trainer import Trainer
 from losses.multitask_loss import MultiTaskLoss
 from utils.training import create_optimizer_improved, create_scheduler_improved
-from utils.load_dataset import load_existing_data_config
+from utils.load_dataset import load_TrashCan_dataset
 
 def main():
     print("使用新的实验配置系统")
@@ -53,48 +52,9 @@ def main():
     try:
         # 数据加载
         logger.info("加载数据集...")
-        data_info = load_existing_data_config()
-
-        ds_train = MultiTaskDataset(
-            annotations=data_info['train_annotations'],
-            img_root=data_info['train_root'],
-            input_size=data_info['input_size'],
-            classes=data_info['classes'],
-            aug=data_info['aug_enabled'],
-            enh_mode=data_info['enh_mode']
-        )
-        ds_val = MultiTaskDataset(
-            annotations=data_info['val_annotations'],
-            img_root=data_info['val_root'],
-            input_size=data_info['input_size'],
-            classes=data_info['classes'],
-            aug=False,
-            enh_mode=data_info['enh_mode'],
-        )
-
-        # DataLoader
-        batch_size = training_config.get('batch_size', 4)
-        num_workers = data_info.get('num_workers', 4)
-        dl_train = DataLoader(
-            ds_train,
-            batch_size=batch_size,
-            shuffle=True,
-            num_workers=num_workers,
-            pin_memory=True,
-            persistent_workers=(num_workers > 0),
-            collate_fn=multitask_collate,
-            drop_last=False
-        )
-        dl_val = DataLoader(
-            ds_val,
-            batch_size=batch_size,
-            shuffle=False,
-            num_workers=num_workers,
-            pin_memory=True,
-            persistent_workers=(num_workers > 0),
-            collate_fn=multitask_collate,
-            drop_last=False
-        )
+        
+        # 加载数据集
+        dl_train, dl_val,ds_train,ds_val= load_TrashCan_dataset(training_config=training_config)
 
         logger.info(f"训练集: {len(ds_train)} 样本, 验证集: {len(ds_val)} 样本")
 
@@ -107,7 +67,7 @@ def main():
             logger.info(f"增强器预训练权重路径: {pretrained_path}")
 
         # 统一使用 create_multitask_model（与前面 model.py 对齐）
-        from models.multitask_model.model import create_multitask_model
+        from models.models.Multitask_model import create_multitask_model
         model = create_multitask_model(
             cfg=full_config,
             training_mode=training_mode,
@@ -119,24 +79,11 @@ def main():
             if isinstance(mod, nn.Module):
                 n = sum(p.numel() for p in mod.parameters() if p.requires_grad)
                 print(f"[DEBUG] Trainable params in {name}: {n}")
+                
         # 损失函数
         # MultiTaskLoss 内部读取 full_config['loss']，包含 enhancer 的 L1 + 感知损失配置
         criterion = MultiTaskLoss(cfg=full_config)
 
-        print(1)
-
-    
-        # from utils.training import unwrap_model # 下面第2步会给出新版 unwrap_model
-        # print("[DEBUG] raw model type:",`` type(model))
-        # um = unwrap_model(model)
-        # print("[DEBUG] unwrapped model type:", type(um))
-        # print("[DEBUG] is nn.Module:", isinstance(um, nn.Module))
-        # #print("[DEBUG] top-level children:", [n for n,_ in um.named_children()])
-        # print("[DEBUG] total params:", sum(p.numel() for p in um.parameters()))
-        # print("[DEBUG] trainable params:", sum(p.numel() for p in um.parameters() if p.requires_grad))
-        # for k in ["backbone","neck","det_head","enhancer"]:
-        #     v = getattr(um, k, None)
-        # print(f"[DEBUG] has {k}?:", isinstance(v, nn.Module), "->", type(v))
         # 优化器与调度器
         optimizer = create_optimizer_improved(model, training_config)
         scheduler = create_scheduler_improved(optimizer, training_config)

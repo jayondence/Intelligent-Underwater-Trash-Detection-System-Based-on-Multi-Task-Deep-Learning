@@ -68,8 +68,10 @@ checkpoints/
 Thumbs.db
 
 # dataset
-dataset/
+TrashCan_dataset/
+UIEB_dataset/
 
 # Ignore experiment results
 experiments/
 stay/
+enhancer_evaluation/

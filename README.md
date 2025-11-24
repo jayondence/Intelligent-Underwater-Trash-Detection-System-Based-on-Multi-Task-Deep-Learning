@@ -103,6 +103,19 @@ python scripts/evaluate_unified.py --model_ckpt checkpoints/best_model.pth
 # Set the eval mode('detection', 'enhancement', 'both')
 python scripts/evaluate_unified.py --model_ckpt checkpoints/best_model.pth --eval_mode both
 ```
+### Pretrained the enhancer
+```bash
+#Please set the config at configs/enhancer_pretrain.yaml before you run the following script
+# pretrain and evaluate
+python scripts/Pretrained_enhancer.py --mode train_eval
+
+# only pretrain
+python scripts/Pretrained_enhancer.py --mode train
+
+#only evaluate
+python scripts/Pretrained_enhancer.py --mode eval
+
+
 
 ## Configuration
 
