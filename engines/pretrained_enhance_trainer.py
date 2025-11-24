@@ -68,7 +68,7 @@ class EnhancerTrainer:
                 self.config = config
                 
                 # 感知损失（如果配置了）
-                if config.get('use_perceptual_loss', True):
+                if config.get('use_perceptual_loss', False):
                     # 使用新的权重加载方式
                     try:
                         # 方法1：使用最新权重

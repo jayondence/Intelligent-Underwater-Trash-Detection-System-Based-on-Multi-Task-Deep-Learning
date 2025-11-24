@@ -66,18 +66,17 @@ model:
   
 loss:
   enhancer:
-    use_perceptual: true
-    l1_weight: 1.0
-    perceptual_weight: 1.0
-    perceptual_layers: ['relu1_2','relu2_2','relu3_4','relu4_4']
-    layer_weights: [1.0, 0.5, 0.25, 0.125]
+    use_perceptual: False          # 控制是否使用感知损失
+    l1_weight: 1.0               # 像素损失权重
+    perceptual_weight: 1.0        # 感知损失权重
+    perceptual_layers: ['relu1_2','relu2_2']  # 轻量化：只使用浅层
+    layer_weights: [1.0, 0.5]     # 层权重
   
-  # 🎯 多任务损失权重配置
   multitask:
-    det_loss_weight: 1.0
-    cls_loss_weight: 0.5
-    enh_loss_weight: 0.3
-    consistency_weight: 0.05
+    det_loss_weight: 1.0          # 检测主导
+    cls_loss_weight: 0.5          # 分类损失权重  
+    enh_loss_weight: 0.3          # 增强损失权重
+    consistency_weight: 0.05       # 一致性损失权重
 
 training:
   epochs: 1
