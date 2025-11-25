@@ -10,6 +10,8 @@ from engines.multitask_trainer import Trainer
 from losses.multitask_loss import MultiTaskLoss
 from utils.training import create_optimizer_improved, create_scheduler_improved
 from utils.load_dataset import load_TrashCan_dataset
+from utils.checkpoint import load_yolov7_pretrained, use_transfer_summary
+from pathlib import Path
 
 def main():
     print("使用新的实验配置系统")
@@ -77,8 +79,40 @@ def main():
             if isinstance(mod, nn.Module):
                 n = sum(p.numel() for p in mod.parameters() if p.requires_grad)
                 print(f"[DEBUG] Trainable params in {name}: {n}")
-                
 
+
+        # 优化器与调度器 之前：迁移 YOLOv7 预训练权重并消费 summary
+        ckpt_path = 'weights/yolov7_state_dict.pt'
+        
+        logger.info("加载 YOLOv7 预训练权重并迁移...")
+        summary = load_yolov7_pretrained(
+            model=model,
+            ckpt_path=ckpt_path,
+            prefixes_try=('', 'backbone.', 'neck.'),  # 优先加载骨干网络和颈部
+            exclude_keywords=(),                      # 需要可加 ('anchor',) 等
+            device='cpu',                             # CPU 加载更稳，随后模型已在 device
+            verbose=True
+        )
+
+        # 消费 summary：打印、保存、得到冻结建议
+        logger.info("保存迁移总结...")
+        freeze_backbone, coverage, summary_path = use_transfer_summary(
+            summary,
+            save_dir=str(Path(exp_dir) / 'checkpoints'),
+            tag='yolov7'
+        )
+
+        # 根据建议冻结或不冻结
+        if freeze_backbone and hasattr(model, 'backbone'):
+            for p in model.backbone.parameters():
+                p.requires_grad = False
+            logger.info("[transfer] backbone frozen for warm-up training.")
+        else:
+            logger.info("[transfer] backbone not frozen (coverage低或未找到backbone模块).")
+
+        if coverage < 0.2:
+            logger.warning("[transfer] 预训练覆盖率很低(<0.2)，建议检查结构/前缀映射，或编写自定义键名映射。")
+                
         # 损失函数
         criterion = MultiTaskLoss(cfg=full_config)
  

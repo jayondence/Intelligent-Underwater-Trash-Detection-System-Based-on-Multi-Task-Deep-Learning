@@ -67,6 +67,9 @@ checkpoints/
 .DS_Store
 Thumbs.db
 
+# weights
+weights/
+
 # dataset
 TrashCan_dataset/
 UIEB_dataset/
