@@ -7,11 +7,11 @@ from torch.utils.data import DataLoader
 import logging
 
 # 使用绝对导入
-from configs import get_config
+from utils.config_loader import get_config
 from utils.logging import setup_logging, get_logger
 from utils.evaluation import evaluate_detection, evaluate_enhancement, generate_comprehensive_report
-from data.multitask_dataset import MultiTaskDataset, multitask_collate
-from models.multitask_model import MultiTaskModel
+from dataloader.TrashCan_dataloader import MultiTaskDataset, multitask_collate
+from models.models.Multitask_model import CollaborativeMultiTaskModel
 from pathlib import Path
 import yaml
 from utils.load_dataset import load_existing_data_config
@@ -109,7 +109,7 @@ def main():
         
         # 🎯 模型加载 - 保持兼容
         logger.info("加载模型...")
-        model = MultiTaskModel(cfg=model_config)
+        model = CollaborativeMultiTaskModel(cfg=model_config)
         model.to(device)
         
         # 加载权重（宽松模式）

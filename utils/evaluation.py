@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Dict, List, Any, Tuple
 import cv2
 import matplotlib.pyplot as plt
+from tqdm import tqdm
+import torch.nn.functional as F
+
 
 from .logging import get_logger
 
@@ -944,6 +947,282 @@ def generate_comprehensive_report(results: dict, output_dir: Path):
         
     except Exception as e:
         logger.error(f"生成综合报告时出错: {e}")
+
+
+class PretrainEnhancerEvaluator(EnhancementEvaluator):
+    """预训练增强模型评估器 - 专门用于评估StandaloneEnhancerModel"""
+    
+    def __init__(self, config=None, device=None):
+        # 修复：调用父类的正确初始化方式
+        if config is None:
+            config = {}
+        super().__init__(config)  # 只传递config参数
+        self.device = device or self.device  # 使用父类的device或传入的device
+        
+    def evaluate(self, model, dataloader, output_dir=None):
+        """
+        评估预训练增强模型
+        
+        Args:
+            model: StandaloneEnhancerModel实例
+            dataloader: 数据加载器
+            output_dir: 输出目录
+            
+        Returns:
+            dict: 评估结果
+        """
+        logger.info("开始预训练增强模型评估...")
+        
+        if output_dir is None:
+            output_dir = Path(self.config.get('output_dir', './results/pretrain_enhancer_eval'))
+        else:
+            output_dir = Path(output_dir)
+        
+        output_dir.mkdir(parents=True, exist_ok=True)
+        vis_dir = output_dir / "visualizations"
+        vis_dir.mkdir(parents=True, exist_ok=True)
+        
+        device = self.device or next(model.parameters()).device
+        model = model.to(device)
+        model.eval()
+        
+        psnr_values = []
+        ssim_values = []
+        num_visualize = self.config.get('num_visualize', 10)
+        max_samples = self.config.get('num_samples')
+        
+        with torch.no_grad():
+            sample_count = 0
+            for batch_idx, (raw_imgs, ref_imgs) in enumerate(tqdm(dataloader, desc="评估预训练增强模型")):
+                raw_imgs = raw_imgs.to(device)
+                ref_imgs = ref_imgs.to(device)
+                
+                # 🆕 关键修复：处理StandaloneEnhancerModel的直接张量输出
+                enhanced_imgs = model(raw_imgs)
+                
+                # 确保我们得到的是张量而不是字典
+                if isinstance(enhanced_imgs, dict):
+                    enhanced_imgs = enhanced_imgs.get('enhanced_img', enhanced_imgs.get('enhanced'))
+                    if enhanced_imgs is None:
+                        # 如果字典中没有预期键，取第一个张量值
+                        for key, value in enhanced_imgs.items():
+                            if isinstance(value, torch.Tensor) and value.dim() == 4:
+                                enhanced_imgs = value
+                                break
+                
+                batch_size = raw_imgs.size(0)
+                
+                for i in range(batch_size):
+                    enhanced_img = enhanced_imgs[i].clamp(0, 1)
+                    ref_img = ref_imgs[i]
+                    
+                # 使用PyTorch张量版本的评估函数
+                    psnr = calculate_psnr_tensor(enhanced_img, ref_img, data_range=1.0)
+                    ssim = calculate_ssim_tensor(enhanced_img, ref_img, data_range=1.0)
+                    
+                    psnr_values.append(psnr)
+                    ssim_values.append(ssim)
+                    
+                    # 保存可视化结果
+                    if sample_count < num_visualize:
+                        self.save_comparison(
+                            raw_img=raw_imgs[i],
+                            enhanced_img=enhanced_img,
+                            ref_img=ref_img,
+                            save_path=vis_dir / f"sample_{sample_count:03d}.png",
+                            psnr=psnr,
+                            ssim=ssim
+                        )
+                    
+                    sample_count += 1
+                
+                # 限制评估样本数量
+                if max_samples and sample_count >= max_samples:
+                    logger.info(f"达到最大样本数限制: {max_samples}")
+                    break
+        
+        # 计算统计结果
+        results = self._compute_statistics(psnr_values, ssim_values, sample_count)
+        
+        # 保存评估结果
+        self._save_results(results, output_dir)
+        
+        logger.info(f"评估完成: PSNR={results['psnr_mean']:.2f}±{results['psnr_std']:.2f} dB, "
+                        f"SSIM={results['ssim_mean']:.3f}±{results['ssim_std']:.3f}")
+        
+        return results
+    
+    
+    def _compute_statistics(self, psnr_values, ssim_values, num_samples):
+        """计算统计结果"""
+        return {
+            'psnr_mean': float(np.mean(psnr_values)),
+            'psnr_std': float(np.std(psnr_values)),
+            'ssim_mean': float(np.mean(ssim_values)),
+            'ssim_std': float(np.std(ssim_values)),
+            'num_samples': num_samples,
+            'psnr_values': psnr_values,
+            'ssim_values': ssim_values
+        }
+    
+    def _save_results(self, results, output_dir):
+        """保存评估结果到文件"""
+        # 保存文本结果
+        result_file = output_dir / "evaluation_results.txt"
+        with open(result_file, 'w', encoding='utf-8') as f:
+            f.write("预训练增强模型评估结果\n")
+            f.write("=" * 50 + "\n")
+            f.write(f"PSNR: {results['psnr_mean']:.2f} ± {results['psnr_std']:.2f} dB\n")
+            f.write(f"SSIM: {results['ssim_mean']:.3f} ± {results['ssim_std']:.3f}\n")
+            f.write(f"评估样本数: {results['num_samples']}\n")
+            f.write("=" * 50 + "\n")
+        
+        # 保存详细数据
+        data_file = output_dir / "detailed_metrics.json"
+        with open(data_file, 'w', encoding='utf-8') as f:
+            json.dump({
+                'psnr_mean': results['psnr_mean'],
+                'psnr_std': results['psnr_std'],
+                'ssim_mean': results['ssim_mean'],
+                'ssim_std': results['ssim_std'],
+                'num_samples': results['num_samples']
+            }, f, indent=2)
+        
+        logger.info(f"评估结果已保存至: {output_dir}")
+    
+    def save_comparison(self, raw_img, enhanced_img, ref_img, save_path, psnr=None, ssim=None):
+        """
+        保存对比图像 - 重写父类方法以适配预训练模型
+        
+        Args:
+            raw_img: 原始图像 [C, H, W]
+            enhanced_img: 增强图像 [C, H, W] 
+            ref_img: 参考图像 [C, H, W]
+            save_path: 保存路径
+            psnr: PSNR值
+            ssim: SSIM值
+        """
+        # 转换为numpy并调整通道顺序
+        raw_np = self.tensor_to_numpy(raw_img)
+        enhanced_np = self.tensor_to_numpy(enhanced_img)
+        ref_np = self.tensor_to_numpy(ref_img)
+        
+        # 创建对比图
+        fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+        
+        # 显示原始图像
+        axes[0].imshow(raw_np)
+        axes[0].set_title("Raw Image", fontsize=12)
+        axes[0].axis('off')
+        
+        # 显示增强图像
+        axes[1].imshow(enhanced_np)
+        title = "Enhanced Image"
+        if psnr is not None and ssim is not None:
+            title += f"\nPSNR: {psnr:.2f} dB, SSIM: {ssim:.3f}"
+        axes[1].set_title(title, fontsize=12)
+        axes[1].axis('off')
+        
+        # 显示参考图像
+        axes[2].imshow(ref_np)
+        axes[2].set_title("Reference Image", fontsize=12)
+        axes[2].axis('off')
+        
+        plt.tight_layout()
+        plt.savefig(save_path, dpi=150, bbox_inches='tight')
+        plt.close()
+        
+        logger.debug(f"对比图已保存: {save_path}")
+
+    def tensor_to_numpy(self, tensor):
+        """
+        将PyTorch张量转换为numpy数组用于可视化
+        
+        Args:
+            tensor: PyTorch张量 [C, H, W] 值范围 [0, 1]
+        
+        Returns:
+            numpy数组 [H, W, C] 值范围 [0, 1]
+        """
+        # 确保张量在CPU上并且没有梯度
+        if tensor.requires_grad:
+            tensor = tensor.detach()
+        tensor = tensor.cpu()
+        
+        # 调整通道顺序 [C, H, W] -> [H, W, C]
+        if tensor.dim() == 3:
+            tensor = tensor.permute(1, 2, 0)
+        
+        # 转换为numpy并确保值范围正确
+        numpy_array = tensor.numpy()
+        numpy_array = np.clip(numpy_array, 0, 1)  # 确保在[0,1]范围内
+        
+        return numpy_array
+
+# 定义专门用于pytorch张量格式的PSNR计算函数
+def calculate_psnr_tensor(pred, target, data_range=1.0):
+        """
+        计算PyTorch张量的PSNR
+        
+        Args:
+            pred: 预测图像 [C, H, W] 或 [B, C, H, W]
+            target: 目标图像 [C, H, W] 或 [B, C, H, W] 
+            data_range: 数据范围，通常为1.0(归一化)或255.0(0-255)
+        
+        Returns:
+            psnr_value: PSNR值
+        """
+        # 确保输入在合法范围内
+        pred = pred.clamp(0, data_range)
+        target = target.clamp(0, data_range)
+        
+        # 计算MSE
+        mse = torch.mean((pred - target) ** 2)
+        
+        # 避免除零
+        if mse == 0:
+            return float('inf')
+        
+        # 计算PSNR
+        psnr_value = 20 * torch.log10(data_range / torch.sqrt(mse))
+        
+        return psnr_value.item()
+
+# 定义专门用于pytorch张量格式的SSIM计算函数
+def calculate_ssim_tensor(pred, target, data_range=1.0):
+        """
+        简化版SSIM计算（基于窗口的近似）
+        """
+        # 如果是单张图像，增加batch维度
+        if pred.dim() == 3:
+            pred = pred.unsqueeze(0)
+            target = target.unsqueeze(0)
+        
+        C1 = (0.01 * data_range) ** 2
+        C2 = (0.03 * data_range) ** 2
+        
+        mu_x = F.avg_pool2d(pred, 3, 1, padding=1)
+        mu_y = F.avg_pool2d(target, 3, 1, padding=1)
+        
+        sigma_x = F.avg_pool2d(pred ** 2, 3, 1, padding=1) - mu_x ** 2
+        sigma_y = F.avg_pool2d(target ** 2, 3, 1, padding=1) - mu_y ** 2
+        sigma_xy = F.avg_pool2d(pred * target, 3, 1, padding=1) - mu_x * mu_y
+        
+        ssim_map = ((2 * mu_x * mu_y + C1) * (2 * sigma_xy + C2)) / \
+                ((mu_x ** 2 + mu_y ** 2 + C1) * (sigma_x + sigma_y + C2))
+        
+        return ssim_map.mean().item()
+
+# 在文件末尾添加便捷函数
+def evaluate_enhancer_pretrained(model, dataloader, config, output_dir):
+    """简化版增强评估器 - 使用新的PretrainEnhancerEvaluator"""
+    logger.info("开始简化版增强评估...")
+    
+    # 使用新的评估器
+    evaluator = PretrainEnhancerEvaluator(config)
+    results = evaluator.evaluate(model, dataloader, output_dir)
+    
+    return results
 
 def evaluate_detection(model, dataloader, eval_config: Dict[str, Any], output_dir: Path) -> Dict[str, Any]:
     """检测评估入口函数"""
