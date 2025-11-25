@@ -17,7 +17,6 @@ def main():
     # 兼容两种返回格式：优先取 'experiment'，否则直接用根
     full_config = configs.get('experiment', configs)
 
-
     # 配置切片
     dataset_config = full_config.get('dataset', {})
     model_config = full_config.get('model', {})
@@ -25,7 +24,6 @@ def main():
     logging_config = full_config.get('logging', {})
     exp_meta = full_config.get('experiment', {})
 
-    
     # 创建实验目录
     from utils.experiment import ExperimentManager
     exp_manager = ExperimentManager()
@@ -74,22 +72,21 @@ def main():
             pretrained_path=pretrained_path
         ).to(device)
 
-        for name in ['backbone','neck','det_head','enhancer']:
+        for name in ['backbone', 'neck', 'det_head', 'enhancer']:
             mod = getattr(model, name, None)
             if isinstance(mod, nn.Module):
                 n = sum(p.numel() for p in mod.parameters() if p.requires_grad)
                 print(f"[DEBUG] Trainable params in {name}: {n}")
                 
-        # 损失函数
-        # MultiTaskLoss 内部读取 full_config['loss']，包含 enhancer 的 L1 + 感知损失配置
-        criterion = MultiTaskLoss(cfg=full_config)
 
+        # 损失函数
+        criterion = MultiTaskLoss(cfg=full_config)
+ 
         # 优化器与调度器
         optimizer = create_optimizer_improved(model, training_config)
         scheduler = create_scheduler_improved(optimizer, training_config)
 
         # 训练器
-        from pathlib import Path
         ckpt_dir = Path(exp_dir) / 'checkpoints'
         ckpt_dir.mkdir(parents=True, exist_ok=True)
 
@@ -175,5 +172,6 @@ def main():
         logger = get_logger('train_improved')
         logger.error(f"训练过程中出现错误: {e}")
         raise
+
 if __name__ == "__main__":
     main()
