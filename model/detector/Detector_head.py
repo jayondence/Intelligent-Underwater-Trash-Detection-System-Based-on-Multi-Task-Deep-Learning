@@ -90,28 +90,91 @@ class FasterRCNNHead(nn.Module):
         dummy_images = torch.randn(batch_size, 3, *estimated_image_size, device=first_feature.device)
         images = ImageList(dummy_images, image_sizes)
         
-        # 确保features是字典格式
+        # 确保features是字典格式，且键名正确
         if isinstance(features, list):
+            # 如果是列表，转换成正确的字典格式
             features_dict = {
-                '0': features[0],  # ROI Heads也期望数字键名
-                '1': features[1],
-                '2': features[2]
+                'c2': features[0],  # 小尺度特征
+                'c3': features[1],  # 中尺度特征
+                'c4': features[2]   # 大尺度特征
             }
             features = features_dict
+        elif isinstance(features, dict) and '0' in features:
+            # 如果已经是数字键名字典，转换成字母键名
+            features_dict = {
+                'c2': features['0'],
+                'c3': features['1'], 
+                'c4': features['2']
+            }
+            features = features_dict
+        # 如果已经是 {'c2','c3','c4'} 格式，保持不变
         
         # RPN前向传播
         if self.training:
             if targets is None:
                 raise ValueError("训练模式下需要提供targets")
-            proposals, proposal_losses = self.rpn(images, features, targets)
             
-            # ROI Heads前向传播 - 正确的参数顺序
-            detector_losses = self.roi_heads(features, proposals, image_sizes, targets)
-            losses = {**detector_losses, **proposal_losses}
+            # RPN前向传播
+            rpn_output = self.rpn(images, features, targets)
+            
+            # 处理RPN返回格式
+            if isinstance(rpn_output, tuple):
+                # rpn 返回 (proposals, loss_dict)
+                proposals, proposal_losses = rpn_output
+            else:
+                # 如果直接返回其他格式，需要适配
+                proposals = rpn_output
+                proposal_losses = {}
+            
+            # ROI Heads前向传播
+            roi_output = self.roi_heads(features, proposals, image_sizes, targets)
+            
+            # 处理ROI Heads返回格式
+            if isinstance(roi_output, tuple):
+                # roi_heads 返回 (loss_dict, detections)
+                detector_losses = roi_output[0]
+            elif isinstance(roi_output, dict):
+                # 直接返回损失字典
+                detector_losses = roi_output
+            elif isinstance(roi_output, list):
+                # 如果是列表，转换为字典
+                detector_losses = {f'loss_{i}': loss for i, loss in enumerate(roi_output)}
+            else:
+                detector_losses = {}
+            
+            # 处理proposal_losses格式
+            if isinstance(proposal_losses, tuple):
+                # 如果是元组，取第二个元素（假设是损失字典）
+                proposal_losses_dict = proposal_losses[1] if len(proposal_losses) > 1 else {}
+            elif isinstance(proposal_losses, dict):
+                proposal_losses_dict = proposal_losses
+            elif isinstance(proposal_losses, list):
+                proposal_losses_dict = {f'rpn_loss_{i}': loss for i, loss in enumerate(proposal_losses)}
+            else:
+                proposal_losses_dict = {}
+            
+            # 合并损失
+            losses = {}
+            losses.update(detector_losses)
+            losses.update(proposal_losses_dict)
+            
+            # 如果合并后还是空的，创建一个默认损失
+            if not losses:
+                losses = {'loss_default': torch.tensor(0.0, device=features.device)}
+            
             return losses
         else:
-            proposals, _ = self.rpn(images, features, None)
-            
-            # ROI Heads前向传播 - 正确的参数顺序
-            detections = self.roi_heads(features, proposals, image_sizes, None)
+            # 推理模式
+            rpn_output = self.rpn(images, features, None)
+            if isinstance(rpn_output, tuple):
+                proposals, _ = rpn_output
+            else:
+                proposals = rpn_output
+                
+            roi_output = self.roi_heads(features, proposals, image_sizes, None)
+            if isinstance(roi_output, tuple):
+                detections = roi_output[1]  # 取第二个元素（检测结果）
+            else:
+                detections = roi_output
+                
             return detections

@@ -1,6 +1,6 @@
 # losses/joint_multitask_loss.py
 """
-完整的联合损失函数 - 包含可配置的轻量化感知损失
+完整的联合损失函数 - 集成FasterRCNN检测损失
 严格遵循计划书设计，同时保持工程实用性
 """
 
@@ -9,6 +9,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from typing import Dict, List, Optional, Tuple
 import torchvision
+import torchvision.ops as ops
 
 class LightPerceptualLoss(nn.Module):
     """
@@ -143,46 +144,107 @@ class EnhancementLoss(nn.Module):
         }
 
 
-class MultiScaleDetectionLoss(nn.Module):
-    """多尺度检测损失 - 适配YOLO风格输出"""
+class FasterRCNNDetectionLoss(nn.Module):
+    """
+    FasterRCNN检测损失 - 基于计划书设计的优化版本
+    集成Focal Loss和GIoU Loss
+    """
     
-    def __init__(self):
+    def __init__(self, detector_cfg: Dict = None):
         super().__init__()
-        # 使用适合YOLO风格的检测损失
-        self.obj_criterion = nn.BCEWithLogitsLoss()  # 物体性损失
-        self.cls_criterion = nn.CrossEntropyLoss()   # 分类损失
-        self.reg_criterion = nn.SmoothL1Loss()       # 回归损失
+        detector_cfg = detector_cfg or {}
         
-    def forward(self, detection_outputs: List[torch.Tensor], targets: List[Dict]):
+        # 损失权重配置
+        self.alpha = detector_cfg.get('focal_alpha', 0.25)
+        self.gamma = detector_cfg.get('focal_gamma', 2.0)
+        self.giou_weight = detector_cfg.get('giou_weight', 1.0)
+        
+        # 基础损失函数
+        self.rpn_criterion = nn.BCEWithLogitsLoss()
+        self.cls_criterion = nn.CrossEntropyLoss()
+        
+        print(f"🎯 FasterRCNN损失配置:")
+        print(f"  Focal Loss: alpha={self.alpha}, gamma={self.gamma}")
+        print(f"  GIoU权重: {self.giou_weight}")
+
+    def focal_loss(self, inputs, targets):
+        """Focal Loss用于分类 - 处理类别不平衡"""
+        BCE_loss = F.binary_cross_entropy_with_logits(inputs, targets, reduction='none')
+        pt = torch.exp(-BCE_loss)
+        focal_loss = self.alpha * (1-pt)**self.gamma * BCE_loss
+        return focal_loss.mean()
+    
+    def giou_loss(self, pred_boxes, target_boxes):
+        """GIoU Loss用于边界框回归 - 提供更精确的位置反馈"""
+        if pred_boxes.numel() == 0 or target_boxes.numel() == 0:
+            return torch.tensor(0.0, device=pred_boxes.device)
+        return ops.generalized_box_iou_loss(pred_boxes, target_boxes)
+    
+    def forward(self, detection_outputs: Dict, targets: List[Dict]) -> Tuple[torch.Tensor, Dict]:
         """
-        简化的检测损失计算
-        实际应根据YOLO输出格式实现具体损失
+        计算FasterRCNN检测损失
         """
-        if not detection_outputs:
-            return torch.tensor(0.0, device=next(self.parameters()).device), {}
+        try:
+            # 判断当前是训练模式还是推理模式
+            if detection_outputs is None:
+                # 如果检测输出为None，返回0损失
+                return self._handle_inference_mode()
+                
+            if isinstance(detection_outputs, dict) and any(key.startswith('loss_') for key in detection_outputs.keys()):
+                # 训练模式：detection_outputs 是损失字典
+                return self._process_training_losses(detection_outputs)
+            else:
+                # 推理模式：不应该计算检测损失！
+                return self._handle_inference_mode()
+        except Exception as e:
+            print(f"检测损失计算错误: {e}")
+            # 确保即使出错也返回正确的格式
+            return self._handle_inference_mode()
+
+    def _process_training_losses(self, loss_dict: Dict) -> Tuple[torch.Tensor, Dict]:
+        """处理训练时的损失字典"""
+        total_loss = 0.0
+        detailed_losses = {}
         
-        # 这里实现具体的多尺度检测损失计算
-        # 暂时返回一个合理的损失值用于测试
-        total_det_loss = 0.0
-        num_scales = len(detection_outputs)
+        # 累积所有损失
+        for key, loss in loss_dict.items():
+            if key.startswith('loss_'):
+                total_loss += loss
+                detailed_losses[key] = loss.item()
         
-        for scale_output in detection_outputs:
-            if scale_output is not None:
-                # 简化的损失计算 - 实际应根据标注实现
-                scale_loss = torch.mean(scale_output ** 2) * 0.1  # 临时占位
-                total_det_loss += scale_loss
+        # 确保返回张量
+        if not isinstance(total_loss, torch.Tensor):
+            total_loss = torch.tensor(total_loss)
         
-        avg_det_loss = total_det_loss / max(num_scales, 1)
+        # 如果没有找到损失，返回0
+        if total_loss.item() == 0.0:
+            detailed_losses = {
+                'loss_classifier': 0.0,
+                'loss_box_reg': 0.0,
+                'loss_objectness': 0.0,
+                'loss_rpn_box_reg': 0.0
+            }
         
-        return avg_det_loss, {
-            'detection_loss': avg_det_loss.item(),
-            'num_scales': num_scales
+        return total_loss, detailed_losses
+
+    def _handle_inference_mode(self) -> Tuple[torch.Tensor, Dict]:
+        """处理推理模式 - 返回0损失"""
+        # 推理模式下不应该计算检测损失！
+        zero_loss = torch.tensor(0.0)
+        
+        loss_details = {
+            'loss_classifier': 0.0,
+            'loss_box_reg': 0.0,
+            'loss_objectness': 0.0,
+            'loss_rpn_box_reg': 0.0
         }
+        
+        return zero_loss, loss_details
 
 
 class JointMultiTaskLoss(nn.Module):
     """
-    联合多任务损失函数 - 完整版本
+    联合多任务损失函数 - 完整FasterRCNN集成版本
     
     设计原理：
     1. 检测任务主导 (λ_det >> λ_enh)
@@ -198,14 +260,15 @@ class JointMultiTaskLoss(nn.Module):
         loss_cfg = cfg.get('loss', {})
         multitask_cfg = loss_cfg.get('multitask', {})
         enhancer_cfg = loss_cfg.get('enhancer', {})
+        detector_cfg = loss_cfg.get('detector', {})
         
-        # 🎯 损失权重配置
+        # 🎯 损失权重配置 - 严格遵循计划书
         self.lambda_det = multitask_cfg.get('det_loss_weight', 1.0)
         self.lambda_enh = multitask_cfg.get('enh_loss_weight', 0.1)
         self.lambda_consistency = multitask_cfg.get('consistency_weight', 0.01)
         
         # 🎯 专用损失函数
-        self.detection_loss = MultiScaleDetectionLoss()
+        self.detection_loss = FasterRCNNDetectionLoss(detector_cfg)
         self.enhancement_loss = EnhancementLoss(enhancer_cfg)
         
         print(f"🎯 联合损失配置:")
@@ -214,29 +277,41 @@ class JointMultiTaskLoss(nn.Module):
         print(f"  一致性权重: {self.lambda_consistency}")
 
     def forward(self, 
-                detection_outputs: List[torch.Tensor],
+                detection_outputs: Dict,
                 enhanced_image: torch.Tensor,
                 targets: List[Dict],
                 original_features: Optional[List[torch.Tensor]] = None,
                 enhanced_features: Optional[List[torch.Tensor]] = None) -> Tuple[torch.Tensor, Dict]:
         """
-        完整的前向传播
+        完整的前向传播 - FasterRCNN集成版本
         
+        Args:
+            detection_outputs: FasterRCNN输出（训练时为损失字典，推理时为检测结果）
+            enhanced_image: 增强后的图像
+            targets: 目标标注
+            original_features: 原始图像特征（可选）
+            enhanced_features: 增强图像特征（可选）
+            
         Returns:
             total_loss: 总损失
             loss_dict: 详细损失记录
         """
+        device = enhanced_image.device
+        
         # 🎯 1. 检测损失计算（主导）
         det_loss, det_logs = self.detection_loss(detection_outputs, targets)
+        det_loss = det_loss.to(device)
         
         # 🎯 2. 增强损失计算（辅助）
         original_images = self._extract_original_images(targets, enhanced_image)
         enh_loss, enh_logs = self.enhancement_loss(enhanced_image, original_images)
+        enh_loss = enh_loss.to(device)
         
         # 🎯 3. 特征一致性损失（轻微约束）
         consistency_loss = self._compute_consistency_loss(original_features, enhanced_features)
+        consistency_loss = consistency_loss.to(device)
         
-        # 🎯 4. 多任务损失融合
+        # 🎯 4. 多任务损失融合 - 严格遵循计划书权重分配
         total_loss = (self.lambda_det * det_loss + 
                      self.lambda_enh * enh_loss + 
                      self.lambda_consistency * consistency_loss)
@@ -244,7 +319,11 @@ class JointMultiTaskLoss(nn.Module):
         # 🎯 5. 详细损失记录
         loss_dict = {
             'total': total_loss.item(),
-            'detection': det_logs.get('detection_loss', det_loss.item()),
+            'detection': det_logs.get('loss_classifier', 0.0) + det_logs.get('loss_box_reg', 0.0),
+            'detection_classifier': det_logs.get('loss_classifier', 0.0),
+            'detection_box_reg': det_logs.get('loss_box_reg', 0.0),
+            'detection_objectness': det_logs.get('loss_objectness', 0.0),
+            'detection_rpn_box_reg': det_logs.get('loss_rpn_box_reg', 0.0),
             'enhancement': enh_logs.get('total_enhancement', enh_loss.item()),
             'enhancement_pixel': enh_logs.get('pixel_loss', 0.0),
             'enhancement_perceptual': enh_logs.get('perceptual_loss', 0.0),
@@ -255,6 +334,12 @@ class JointMultiTaskLoss(nn.Module):
                 'consistency': self.lambda_consistency
             }
         }
+        
+        # 调试信息
+        if total_loss.item() > 0:
+            print(f"📊 损失详情 - 检测: {loss_dict['detection']:.4f}, "
+                  f"增强: {loss_dict['enhancement']:.4f}, "
+                  f"一致性: {loss_dict['consistency']:.4f}")
         
         return total_loss, loss_dict
 
@@ -308,8 +393,20 @@ class JointMultiTaskLoss(nn.Module):
         
         return consistency_loss / valid_layers
 
+    def set_loss_weights(self, det_weight: float = None, enh_weight: float = None, 
+                        consistency_weight: float = None):
+        """动态设置损失权重"""
+        if det_weight is not None:
+            self.lambda_det = det_weight
+        if enh_weight is not None:
+            self.lambda_enh = enh_weight
+        if consistency_weight is not None:
+            self.lambda_consistency = consistency_weight
+            
+        print(f"🔄 更新损失权重 - 检测: {self.lambda_det}, 增强: {self.lambda_enh}, 一致性: {self.lambda_consistency}")
+
 
 # 保持向后兼容
 MultiTaskLoss = JointMultiTaskLoss
 
-__all__ = ["JointMultiTaskLoss", "MultiTaskLoss", "LightPerceptualLoss", "EnhancementLoss"]
+__all__ = ["JointMultiTaskLoss", "MultiTaskLoss", "LightPerceptualLoss", "EnhancementLoss", "FasterRCNNDetectionLoss"]

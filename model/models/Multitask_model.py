@@ -1,21 +1,25 @@
 # models/multitask_model.py
 """
-修复的多任务模型 - 使用特征融合适配器
-设计：增强头仅接收来自编码器的融合特征，不依赖检测neck
+修复的多任务模型 - 集成FasterRCNN检测头
+设计：完整的共享编码器 + FasterRCNN检测头 + 增强头架构
 """
 
 import os
 import torch
 import torch.nn as nn
-
-from model.backbone.shared_encoder import SharedEncoder
-from model.enhancer.enhancer import ImprovedEnhancer
-from model.enhancer.En_adapter import FeatureFusionAdapter
+from ..backbone.shared_encoder import SharedEncoder
+from ..enhancer.enhancer import ImprovedEnhancer
+from ..enhancer.En_adapter import FeatureFusionAdapter
+from ..detector.De_adapter import ResNetToFasterRCNNAdapter
+from ..detector.Detector_head import FasterRCNNHead
 
 class CollaborativeMultiTaskModel(nn.Module):
     """
-    协作多任务模型 - 修复版本
-    关键改进：增强头通过适配器接收编码器原始特征，不依赖检测优化特征
+    协作多任务模型 - 完整集成FasterRCNN版本
+    关键组件：
+    - 共享编码器 (ResNet50)
+    - FasterRCNN检测头 (带适配器)
+    - 增强头 (带特征融合适配器)
     """
     
     def __init__(self, cfg=None, pretrained_path=None, training_mode="simulate_pretrain", **kwargs):
@@ -31,7 +35,7 @@ class CollaborativeMultiTaskModel(nn.Module):
         detector_cfg = model_cfg.get('detector', {})
         enhancer_cfg = model_cfg.get('enhancer', {})
 
-        self.num_classes = model_cfg.get('num_classes', 22)
+        self.num_classes = model_cfg.get('num_classes', 81)  # COCO默认80类+背景
 
         # 1) 共享编码器
         self.backbone = SharedEncoder(
@@ -39,14 +43,24 @@ class CollaborativeMultiTaskModel(nn.Module):
             freeze_stages=backbone_cfg.get('freeze_stages', None)
         )
 
-        # 2) 检测路径
-        self.neck = YoloV7Neck()
-        self.det_head = YoloV7Head(
-            num_classes=self.num_classes,
-            num_anchors=detector_cfg.get('num_anchors', 3)
+        # 获取编码器输出通道信息
+        encoder_channels = self.backbone.get_output_channels()
+
+        # 2) 检测路径 - 使用FasterRCNN
+        # 2.1 检测适配器 (ResNet特征 → FasterRCNN兼容特征)
+        self.detector_adapter = ResNetToFasterRCNNAdapter(
+            in_channels_dict=encoder_channels,
+            out_channels=detector_cfg.get('adapter_out_channels', 256)
         )
 
-        # 3) 特征融合适配器 - 新增关键组件
+        # 2.2 FasterRCNN检测头
+        self.detector_head = FasterRCNNHead(
+            num_classes=self.num_classes,
+            in_channels=detector_cfg.get('adapter_out_channels', 256)
+        )
+
+        # 3) 增强路径
+        # 3.1 特征融合适配器
         adapter_out_channels = enhancer_cfg.get('adapter_out_channels', 256)
         fusion_method = enhancer_cfg.get('fusion_method', 'concat')
         
@@ -55,7 +69,7 @@ class CollaborativeMultiTaskModel(nn.Module):
             fusion_method=fusion_method
         )
 
-        # 4) 增强头 - 接收适配器输出
+        # 3.2 增强头
         enh_in_ch = adapter_out_channels  # 与适配器输出通道一致
         base_ch = enhancer_cfg.get('base_channels', 32)
         num_ups = enhancer_cfg.get('num_upsamples', 3)
@@ -73,12 +87,12 @@ class CollaborativeMultiTaskModel(nn.Module):
             with torch.no_grad():
                 self.enhancer.residual_scale.fill_(float(enhancer_cfg['residual_scale_init']))
 
-        # 5) 预训练加载
+        # 4) 预训练加载
         if training_mode == "load_pretrained" and pretrained_path:
             self._load_pretrained_enhancer(pretrained_path)
 
         # 确保参数可训练
-        for module in [self.neck, self.det_head, self.feature_adapter, self.enhancer]:
+        for module in [self.detector_adapter, self.detector_head, self.feature_adapter, self.enhancer]:
             for param in module.parameters():
                 param.requires_grad = True
 
@@ -101,39 +115,62 @@ class CollaborativeMultiTaskModel(nn.Module):
         else:
             print(f"预训练文件不存在: {pretrained_path}")
 
-    def forward(self, x: torch.Tensor, return_aux: bool = False, training_mode: bool = None):
+    def forward(self, x: torch.Tensor, targets=None, return_aux: bool = False, training_mode: bool = None):
         """
-        前向传播 - 修复版本
+        前向传播 - 完整FasterRCNN集成版本
         
-        关键改进：
-        - 增强头通过适配器接收编码器原始特征
-        - 不依赖检测neck的优化特征
-        - 保持检测路径完整性
+        参数:
+            x: 输入图像 [B, 3, H, W]
+            targets: 训练时的目标标注
+            return_aux: 是否返回辅助信息
+            training_mode: 训练模式兼容参数
+            
+        返回:
+            包含检测结果和增强图像的字典
         """
         # 兼容性处理
         if training_mode is not None:
             return_aux = bool(training_mode)
 
+        batch_size = x.shape[0]
+        
         # 1) 编码器特征提取
         encoder_features = self.backbone(x)  # {'c1','c2','c3','c4'}
 
         # 2) 检测路径
-        neck_features = self.neck(encoder_features)  # {'p3','p4','p5'}
-        detection_outputs = self.det_head(neck_features)  # [p3_out, p4_out, p5_out]
+        # 2.1 特征适配
+        detector_features = self.detector_adapter(encoder_features)  # {'c2','c3','c4'} → FasterRCNN兼容格式
+        
+        # 2.2 检测头前向传播
+        # 估计图像尺寸 (用于FasterRCNN的ImageList)
+        first_feature = next(iter(detector_features.values()))
+        h, w = first_feature.shape[-2:]
+        estimated_image_size = (h * 8, w * 8)  # 基于特征图尺度估计
+        image_sizes = [estimated_image_size] * batch_size
+        
+        if self.training:
+            if targets is None:
+                # 训练模式需要targets
+                detection_outputs = self.detector_head(detector_features, image_sizes, targets=None)
+            else:
+                detection_outputs = self.detector_head(detector_features, image_sizes, targets=targets)
+        else:
+            # 推理模式
+            detection_outputs = self.detector_head(detector_features, image_sizes, targets=None)
 
-        # 3) 增强路径 - 关键改进：使用适配器融合编码器特征
+        # 3) 增强路径
         fused_features = self.feature_adapter(encoder_features)  # [B, C, H/4, W/4]
         enhanced_img = self.enhancer(fused_features, original_img=x)
 
         # 基础输出
         if not return_aux:
             return {
-                'preds': detection_outputs,
+                'detections': detection_outputs,
                 'enhanced_img': enhanced_img,
                 'num_classes': self.num_classes
             }
 
-        # 辅助输出（用于一致性监控）
+        # 辅助输出（用于一致性监控和调试）
         with torch.no_grad():
             enhanced_features = self.backbone(enhanced_img.detach())
 
@@ -141,7 +178,7 @@ class CollaborativeMultiTaskModel(nn.Module):
         enhanced_feats_list = [enhanced_features['c2'], enhanced_features['c3'], enhanced_features['c4']]
 
         return {
-            'preds': detection_outputs,
+            'detections': detection_outputs,
             'enhanced_img': enhanced_img,
             'original_features_dict': encoder_features,
             'enhanced_features_dict': enhanced_features,
@@ -149,6 +186,44 @@ class CollaborativeMultiTaskModel(nn.Module):
             'enhanced_features': enhanced_feats_list,
             'num_classes': self.num_classes
         }
+
+    def train(self, mode=True):
+        """设置模型训练模式"""
+        super().train(mode)
+        # 确保所有组件都处于正确的模式
+        self.backbone.train(mode)
+        self.detector_adapter.train(mode)
+        self.detector_head.train(mode)
+        self.feature_adapter.train(mode)
+        self.enhancer.train(mode)
+        return self
+
+    def eval(self):
+        """设置模型评估模式"""
+        return self.train(False)
+
+    def get_trainable_parameters(self):
+        """获取可训练参数（用于优化器配置）"""
+        params = []
+        
+        # 编码器参数（可能部分冻结）
+        for name, param in self.backbone.named_parameters():
+            if param.requires_grad:
+                params.append(param)
+        
+        # 检测适配器参数
+        params.extend(self.detector_adapter.parameters())
+        
+        # 检测头参数
+        params.extend(self.detector_head.parameters())
+        
+        # 特征融合适配器参数
+        params.extend(self.feature_adapter.parameters())
+        
+        # 增强头参数
+        params.extend(self.enhancer.parameters())
+        
+        return params
 
 
 def create_multitask_model(cfg=None, training_mode="simulate_pretrain", pretrained_path=None):
