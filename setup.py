@@ -6,7 +6,7 @@ setup(
     version="1.0.0",
     description="Multi-task learning framework for underwater garbage detection and enhancement",
     author="Your Team",
-    packages=find_packages(include=['configs', 'dataloader', 'engines', 'losses', 'models', 'scripts', 'utils']),
+    packages=find_packages(),  # 自动发现所有包
     install_requires=[
         "torch>=1.12.0",
         "torchvision>=0.13.0", 

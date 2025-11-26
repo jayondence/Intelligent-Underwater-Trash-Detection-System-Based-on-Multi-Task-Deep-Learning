@@ -8,10 +8,9 @@ import os
 import torch
 import torch.nn as nn
 
-from models.backbone.shared_encoder import SharedEncoder
-from models.detector.neck_head import YoloV7Neck, YoloV7Head
-from models.enhancer.enhancer import ImprovedEnhancer
-from models.enhancer.En_adapter import FeatureFusionAdapter
+from model.backbone.shared_encoder import SharedEncoder
+from model.enhancer.enhancer import ImprovedEnhancer
+from model.enhancer.En_adapter import FeatureFusionAdapter
 
 class CollaborativeMultiTaskModel(nn.Module):
     """

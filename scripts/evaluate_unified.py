@@ -11,7 +11,7 @@ from utils.config_loader import get_config
 from utils.logging import setup_logging, get_logger
 from utils.evaluation import evaluate_detection, evaluate_enhancement, generate_comprehensive_report
 from dataloader.TrashCan_dataloader import MultiTaskDataset, multitask_collate
-from models.models.Multitask_model import CollaborativeMultiTaskModel
+from model.models.Multitask_model import CollaborativeMultiTaskModel
 from pathlib import Path
 import yaml
 from utils.load_dataset import load_existing_data_config

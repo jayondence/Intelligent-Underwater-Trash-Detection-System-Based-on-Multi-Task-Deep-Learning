@@ -10,7 +10,7 @@ import argparse
 from pathlib import Path
 
 # 导入自定义模块
-from models.models.Pretrained_enhance_model import StandaloneEnhancerModel
+from model.models.Pretrained_enhance_model import StandaloneEnhancerModel
 from dataloader.UIEB_dataloader import create_uieb_dataloaders
 from engines.pretrained_enhance_trainer import EnhancerTrainer
 from utils.weight_loader import EnhancerWeightLoader

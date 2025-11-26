@@ -67,7 +67,7 @@ def main():
             logger.info(f"增强器预训练权重路径: {pretrained_path}")
 
         # 统一使用 create_multitask_model（与前面 model.py 对齐）
-        from models.models.Multitask_model import create_multitask_model
+        from model.models.Multitask_model import create_multitask_model
         model = create_multitask_model(
             cfg=full_config,
             training_mode=training_mode,
