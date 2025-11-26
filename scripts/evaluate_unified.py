@@ -8,7 +8,7 @@ import logging
 
 # 使用绝对导入
 from utils.config_loader import get_config
-from utils.logging import setup_logging, get_logger
+from utils.logger import setup_logging, get_logger
 from utils.evaluation import evaluate_detection, evaluate_enhancement, generate_comprehensive_report
 from dataloader.TrashCan_dataloader import MultiTaskDataset, multitask_collate
 from model.models.Multitask_model import CollaborativeMultiTaskModel

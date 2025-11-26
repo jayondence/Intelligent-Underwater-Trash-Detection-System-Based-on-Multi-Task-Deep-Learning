@@ -11,7 +11,7 @@ from tqdm import tqdm
 import torch.nn.functional as F
 
 
-from .logging import get_logger
+from .logger import get_logger
 
 logger = get_logger(__name__)
 

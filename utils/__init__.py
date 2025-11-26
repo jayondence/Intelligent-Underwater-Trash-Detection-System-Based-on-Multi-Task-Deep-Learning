@@ -1,6 +1,6 @@
 # utils/__init__.py - 最终版本
 from .config_loader import load_config, save_config, setup_experiment, ConfigManager,get_config
-from .logging import setup_logging, get_logger
+from .logger import setup_logging, get_logger
 from .evaluation import DetectionEvaluator, EnhancementEvaluator, evaluate_detection, evaluate_enhancement
 from .experiment import ExperimentManager, ExperimentComparator
 from .checkpoint import CheckpointManager, save_training_history, load_training_history

@@ -23,7 +23,7 @@ class Trainer:
         self.history = {
             'train_total_loss': [], 'train_det_loss': [], 'train_enh_loss': [], 
             'train_enh_pixel_loss': [], 'train_enh_perceptual_loss': [], 'train_consistency_loss': [],
-            'train_det_classifier': [], 'train_det_box_reg': [], 'train_det_objectness': [], 'train_det_rpn_box_reg': [],
+            'train_det_objectness': [], 'train_det_rpn_box_reg': [],
             'val_total_loss': [], 'val_det_loss': [], 'val_enh_loss': [],
             'val_enh_pixel_loss': [], 'val_enh_perceptual_loss': [], 'val_consistency_loss': [],
             'val_det_classifier': [], 'val_det_box_reg': [], 'val_det_objectness': [], 'val_det_rpn_box_reg': [],
@@ -160,8 +160,6 @@ class Trainer:
             'enh_pixel_loss': running_losses['enh_pixel'] / num_batches,
             'enh_perceptual_loss': running_losses['enh_perceptual'] / num_batches,
             'consistency_loss': running_losses['consistency'] / num_batches,
-            'det_classifier': running_losses['det_classifier'] / num_batches,
-            'det_box_reg': running_losses['det_box_reg'] / num_batches,
             'det_objectness': running_losses['det_objectness'] / num_batches,
             'det_rpn_box_reg': running_losses['det_rpn_box_reg'] / num_batches,
             'learning_rate': self.optimizer.param_groups[0]['lr']
@@ -172,13 +170,13 @@ class Trainer:
         
         return {
             'epoch_total_loss': round(float(epoch_metrics['total_loss']), 6),
-            'epoch_det_loss': round(float(epoch_metrics['det_loss']), 6),
+            'epoch_det_loss': round(epoch_metrics['det_loss'], 6),
             'epoch_enh_loss': round(float(epoch_metrics['enh_loss']), 6),
             'epoch_enh_pixel_loss': round(float(epoch_metrics['enh_pixel_loss']), 6),
             'epoch_enh_perceptual_loss': round(float(epoch_metrics['enh_perceptual_loss']), 6),
             'epoch_consistency_loss': round(float(epoch_metrics['consistency_loss']), 6),
-            'epoch_det_classifier': round(float(epoch_metrics['det_classifier']), 6),
-            'epoch_det_box_reg': round(float(epoch_metrics['det_box_reg']), 6),
+            'det_objectnessr': round(float(epoch_metrics['det_objectness']), 6),
+            'det_rpn_box_reg': round(float(epoch_metrics['det_rpn_box_reg']), 6),
             'learning_rate': round(float(epoch_metrics['learning_rate']), 8)
         }
 
@@ -189,7 +187,7 @@ class Trainer:
         running_losses = {
             'total': 0.0, 'det': 0.0, 'enh': 0.0, 
             'enh_pixel': 0.0, 'enh_perceptual': 0.0, 'consistency': 0.0,
-            'det_classifier': 0.0, 'det_box_reg': 0.0, 'det_objectness': 0.0, 'det_rpn_box_reg': 0.0
+            'det_objectness': 0.0, 'det_rpn_box_reg': 0.0
         }
 
         with torch.no_grad():
@@ -217,8 +215,6 @@ class Trainer:
                 running_losses['enh_pixel'] += loss_dict.get('enhancement_pixel', 0.0)
                 running_losses['enh_perceptual'] += loss_dict.get('enhancement_perceptual', 0.0)
                 running_losses['consistency'] += loss_dict['consistency']
-                running_losses['det_classifier'] += loss_dict.get('detection_classifier', 0.0)
-                running_losses['det_box_reg'] += loss_dict.get('detection_box_reg', 0.0)
                 running_losses['det_objectness'] += loss_dict.get('detection_objectness', 0.0)
                 running_losses['det_rpn_box_reg'] += loss_dict.get('detection_rpn_box_reg', 0.0)
 
@@ -231,8 +227,6 @@ class Trainer:
             'enh_pixel_loss': running_losses['enh_pixel'] / num_batches,
             'enh_perceptual_loss': running_losses['enh_perceptual'] / num_batches,
             'consistency_loss': running_losses['consistency'] / num_batches,
-            'det_classifier': running_losses['det_classifier'] / num_batches,
-            'det_box_reg': running_losses['det_box_reg'] / num_batches,
             'det_objectness': running_losses['det_objectness'] / num_batches,
             'det_rpn_box_reg': running_losses['det_rpn_box_reg'] / num_batches
         }
@@ -246,8 +240,8 @@ class Trainer:
             'val_enh_pixel_loss': round(float(val_metrics['enh_pixel_loss']), 6),
             'val_enh_perceptual_loss': round(float(val_metrics['enh_perceptual_loss']), 6),
             'val_consistency_loss': round(float(val_metrics['consistency_loss']), 6),
-            'val_det_classifier': round(float(val_metrics['det_classifier']), 6),
-            'val_det_box_reg': round(float(val_metrics['det_box_reg']), 6)
+            'val_det_objectness': round(float(val_metrics['det_objectness']), 6),
+            'val_det_rpn_box_reg': round(float(val_metrics['det_rpn_box_reg']), 6)
         }
 
     def _update_history(self, metrics: Dict[str, float], phase: str):
@@ -262,8 +256,6 @@ class Trainer:
         self.history[f'{prefix}_consistency_loss'].append(metrics['consistency_loss'])
         
         # FasterRCNN组件损失
-        self.history[f'{prefix}_det_classifier'].append(metrics.get('det_classifier', 0.0))
-        self.history[f'{prefix}_det_box_reg'].append(metrics.get('det_box_reg', 0.0))
         self.history[f'{prefix}_det_objectness'].append(metrics.get('det_objectness', 0.0))
         self.history[f'{prefix}_det_rpn_box_reg'].append(metrics.get('det_rpn_box_reg', 0.0))
         
@@ -280,7 +272,7 @@ class Trainer:
         plt.figure(figsize=(24, 12))
         
         # 子图1: 总损失
-        plt.subplot(2, 4, 1)
+        plt.subplot(2, 3, 1)
         plt.plot(epochs, self.history['train_total_loss'], 'b-', label='Train Total', linewidth=2)
         if self.history['val_total_loss']:
             plt.plot(epochs, self.history['val_total_loss'], 'r-', label='Val Total', linewidth=2)
@@ -288,7 +280,7 @@ class Trainer:
         plt.legend(); plt.grid(True, alpha=0.3)
         
         # 子图2: 检测损失
-        plt.subplot(2, 4, 2)
+        plt.subplot(2, 3, 2)
         plt.plot(epochs, self.history['train_det_loss'], 'g-', label='Train Det', linewidth=2)
         if self.history['val_det_loss']:
             plt.plot(epochs, self.history['val_det_loss'], 'orange', label='Val Det', linewidth=2)
@@ -296,7 +288,7 @@ class Trainer:
         plt.legend(); plt.grid(True, alpha=0.3)
         
         # 子图3: 增强损失
-        plt.subplot(2, 4, 3)
+        plt.subplot(2, 3, 3)
         plt.plot(epochs, self.history['train_enh_loss'], 'purple', label='Train Enh', linewidth=2)
         if self.history['val_enh_loss']:
             plt.plot(epochs, self.history['val_enh_loss'], 'brown', label='Val Enh', linewidth=2)
@@ -304,18 +296,18 @@ class Trainer:
         plt.legend(); plt.grid(True, alpha=0.3)
         
         # 子图4: 检测损失分解
-        plt.subplot(2, 4, 4)
-        if any(loss > 0 for loss in self.history['train_det_classifier']):
-            plt.plot(epochs, self.history['train_det_classifier'], 'red', label='Train Cls', linewidth=2)
-            plt.plot(epochs, self.history['train_det_box_reg'], 'blue', label='Train Box', linewidth=2)
+        plt.subplot(2, 3, 4)
+        if any(loss > 0 for loss in self.history['train_det_objectness']):
+            plt.plot(epochs, self.history['train_det_objectness'], 'red', label='Train Cls', linewidth=2)
+            plt.plot(epochs, self.history['train_det_rpn_box_reg'], 'blue', label='Train Box', linewidth=2)
             if self.history['val_det_classifier']:
-                plt.plot(epochs, self.history['val_det_classifier'], 'pink', label='Val Cls', linewidth=1, linestyle='--')
-                plt.plot(epochs, self.history['val_det_box_reg'], 'cyan', label='Val Box', linewidth=1, linestyle='--')
+                plt.plot(epochs, self.history['val_det_objectness'], 'pink', label='Val Cls', linewidth=1, linestyle='--')
+                plt.plot(epochs, self.history['val_det_rpn_box_reg'], 'cyan', label='Val Box', linewidth=1, linestyle='--')
         plt.xlabel('Epoch'); plt.ylabel('Detection Components'); plt.title('Detection Loss Components')
         plt.legend(); plt.grid(True, alpha=0.3)
         
         # 子图5: 增强损失分解
-        plt.subplot(2, 4, 5)
+        plt.subplot(2, 3, 5)
         plt.plot(epochs, self.history['train_enh_pixel_loss'], 'cyan', label='Train Pixel', linewidth=2)
         if self.history['val_enh_pixel_loss']:
             plt.plot(epochs, self.history['val_enh_pixel_loss'], 'blue', label='Val Pixel', linewidth=2)
@@ -327,18 +319,18 @@ class Trainer:
         plt.legend(); plt.grid(True, alpha=0.3)
         
         # 子图6: 一致性损失
-        plt.subplot(2, 4, 6)
+        plt.subplot(2, 3, 6)
         plt.plot(epochs, self.history['train_consistency_loss'], 'teal', label='Train Cons', linewidth=2)
         if self.history['val_consistency_loss']:
             plt.plot(epochs, self.history['val_consistency_loss'], 'coral', label='Val Cons', linewidth=2)
         plt.xlabel('Epoch'); plt.ylabel('Consistency Loss'); plt.title('Consistency Loss Curve')
         plt.legend(); plt.grid(True, alpha=0.3)
         
-        # 子图7: 学习率
+        '''# 子图7: 学习率
         plt.subplot(2, 4, 7)
         plt.plot(epochs, self.history['learning_rates'], 'gold', label='Learning Rate', linewidth=2)
         plt.xlabel('Epoch'); plt.ylabel('Learning Rate'); plt.title('Learning Rate Schedule')
-        plt.legend(); plt.grid(True, alpha=0.3)
+        plt.legend(); plt.grid(True, alpha=0.3)'''
         
         plt.tight_layout()
         plt.savefig(save_path, dpi=300, bbox_inches='tight')

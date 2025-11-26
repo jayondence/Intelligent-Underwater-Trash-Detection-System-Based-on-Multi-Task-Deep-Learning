@@ -10,11 +10,12 @@ class FasterRCNNHead(nn.Module):
     适配多任务架构的Faster R-CNN检测头
     直接从ResNet特征工作，不依赖图像预处理
     """
-    def __init__(self, num_classes=81, in_channels=256):
+    def __init__(self, num_classes=81, in_channels=256,detector_cfg=None):
         super().__init__()
         
         self.featmap_names = ['c2', 'c3', 'c4']
         num_feature_maps = len(self.featmap_names)
+        self.detector_cfg = detector_cfg or {}
         
         # 使用官方Faster R-CNN的锚框配置（针对3个特征图）
         anchor_sizes = ((32,), (64,), (128,), (256,), (512,))
@@ -29,17 +30,21 @@ class FasterRCNNHead(nn.Module):
         rpn_anchor_generator = AnchorGenerator(anchor_sizes, aspect_ratios)
         rpn_head = RPNHead(in_channels, rpn_anchor_generator.num_anchors_per_location()[0])
         
-        # RPN参数
+        detector_cfg = self.detector_cfg
+        rpn_cfg = detector_cfg.get('rpn', {})
+        roi_cfg = detector_cfg.get('roi', {})
+        
+        # 从配置加载RPN参数
         self.rpn = RegionProposalNetwork(
             anchor_generator=rpn_anchor_generator,
             head=rpn_head,
-            fg_iou_thresh=0.7,
-            bg_iou_thresh=0.3,
-            batch_size_per_image=256,
-            positive_fraction=0.5,
-            pre_nms_top_n={"training": 2000, "testing": 1000},
-            post_nms_top_n={"training": 2000, "testing": 1000},
-            nms_thresh=0.7
+            fg_iou_thresh=rpn_cfg.get('fg_iou_thresh', 0.7),
+            bg_iou_thresh=rpn_cfg.get('bg_iou_thresh', 0.3),
+            batch_size_per_image=rpn_cfg.get('batch_size_per_image', 256),
+            positive_fraction=rpn_cfg.get('positive_fraction', 0.5),
+            pre_nms_top_n=rpn_cfg.get('pre_nms_top_n', {"training": 2000, "testing": 1000}),
+            post_nms_top_n=rpn_cfg.get('post_nms_top_n', {"training": 2000, "testing": 1000}),
+            nms_thresh=rpn_cfg.get('nms_thresh', 0.7)
         )
         
         # ROI Align - 适配ResNet特征尺度
@@ -58,14 +63,14 @@ class FasterRCNNHead(nn.Module):
             box_roi_pool=self.roi_align,
             box_head=self.box_head,
             box_predictor=self.box_predictor,
-            fg_iou_thresh=0.5,
-            bg_iou_thresh=0.5,
-            batch_size_per_image=512,
-            positive_fraction=0.25,
+            fg_iou_thresh=roi_cfg.get('fg_iou_thresh', 0.5),
+            bg_iou_thresh=roi_cfg.get('bg_iou_thresh', 0.5),
+            batch_size_per_image=roi_cfg.get('batch_size_per_image', 512),
+            positive_fraction=roi_cfg.get('positive_fraction', 0.25),
             bbox_reg_weights=None,
-            score_thresh=0.05,
-            nms_thresh=0.5,
-            detections_per_img=100
+            score_thresh=roi_cfg.get('score_thresh', 0.05),
+            nms_thresh=roi_cfg.get('nms_thresh', 0.5),
+            detections_per_img=roi_cfg.get('detections_per_img', 100)
         )
     
     def forward(self, features, image_sizes, targets=None):

@@ -56,7 +56,8 @@ class CollaborativeMultiTaskModel(nn.Module):
         # 2.2 FasterRCNN检测头
         self.detector_head = FasterRCNNHead(
             num_classes=self.num_classes,
-            in_channels=detector_cfg.get('adapter_out_channels', 256)
+            in_channels=detector_cfg.get('adapter_out_channels', 256),
+            detector_cfg=detector_cfg  # ✅ 传递完整配置
         )
 
         # 3) 增强路径

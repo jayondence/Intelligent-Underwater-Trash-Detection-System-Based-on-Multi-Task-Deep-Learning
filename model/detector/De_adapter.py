@@ -7,7 +7,7 @@ class ResNetToFasterRCNNAdapter(nn.Module):
     ResNet编码器到Faster R-CNN检测头的适配器
     确保输出格式与Faster R-CNN兼容
     """
-    def __init__(self, in_channels_dict, out_channels=256):
+    def __init__(self, in_channels_dict, out_channels=256,detector_cfg=None):
         super().__init__()
         
         # 各层特征适配器
@@ -29,9 +29,13 @@ class ResNetToFasterRCNNAdapter(nn.Module):
             )
         })
         
-        # 特征注意力模块
+        detector_cfg = detector_cfg or {}
+        attention_cfg = detector_cfg.get('attention', {})
         self.attention_modules = nn.ModuleDict({
-            name: FeatureAttentionModule(out_channels)
+            name: FeatureAttentionModule(
+                out_channels, 
+                reduction=attention_cfg.get('reduction', 16)  # ✅ 从配置加载
+            )
             for name in ['c2', 'c3', 'c4']
         })
         
