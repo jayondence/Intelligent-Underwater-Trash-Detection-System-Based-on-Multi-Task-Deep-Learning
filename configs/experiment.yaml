@@ -21,6 +21,7 @@ model:
   detector:
     num_anchors: 3
     adapter_out_channels: 256  # 适配器输出通道数
+    load_pretrained: true  # 加载FasterRCNN检测头官方权重
     
     # RPN配置
     rpn:
@@ -44,7 +45,7 @@ model:
       bg_iou_thresh: 0.5      # 背景IoU阈值
       batch_size_per_image: 512  # 每张图像的批大小
       positive_fraction: 0.25   # 正样本比例
-      score_thresh: 0.05       # 分数阈值
+      score_thresh: 0.01       # 分数阈值
       nms_thresh: 0.5         # NMS阈值
       detections_per_img: 100  # 每张图像的最大检测数
     

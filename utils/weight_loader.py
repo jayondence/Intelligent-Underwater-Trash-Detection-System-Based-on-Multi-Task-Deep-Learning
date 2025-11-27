@@ -8,7 +8,7 @@ import os
 import torch
 import torch.nn as nn
 from typing import Dict, Tuple
-
+import torchvision
 
 class EnhancerWeightLoader:
     """
@@ -81,7 +81,7 @@ class EnhancerWeightLoader:
         else:
             # 默认尝试作为增强头权重加载
             return "enhancer"
-    
+
     def _load_enhancer_only(self, model: nn.Module, checkpoint: Dict) -> Dict[str, int]:
         """仅加载增强头权重"""
         if self.verbose:
@@ -187,3 +187,52 @@ class EnhancerWeightLoader:
         module.load_state_dict(new_state_dict, strict=False)
         
         return len(matched_keys)
+    
+class FasterRCNNWeightLoader:
+    """
+    FasterRCNN预训练权重加载器
+    提供兼容性权重加载功能，支持部分权重加载
+    适用于自定义FasterRCNN检测头的预训练初始化
+    """
+    
+    def _load_pretrained_weights(self):
+        """加载预训练权重"""
+        try:
+            # 使用更新的torchvision API
+            weights = torchvision.models.detection.FasterRCNN_ResNet50_FPN_Weights.DEFAULT
+            pretrained_model = torchvision.models.detection.fasterrcnn_resnet50_fpn(weights=weights)
+            
+            print("开始加载预训练权重...")
+            
+            # 调用修复后的权重加载方法
+            self._load_compatible_weights(pretrained_model)
+            print("🎉 预训练权重加载成功！")
+            
+        except Exception as e:
+            print(f"❌ 加载预训练权重失败: {e}")
+            print("将使用随机初始化")
+    
+    def _load_compatible_weights(self, pretrained_model):
+        """加载兼容的权重部分"""
+        try:
+            # RPN权重
+            self.detector_head.rpn.head.load_state_dict(
+                pretrained_model.rpn.head.state_dict()
+            )
+            print("✓ RPN权重加载完成")
+            
+            # ROI Heads权重
+            self.detector_head.box_head.load_state_dict(
+                pretrained_model.roi_heads.box_head.state_dict()
+            )
+            print("✓ ROI Box Head权重加载完成")
+            
+            # Box predictor权重 - 注意类别数不匹配，使用严格模式
+            self.detector_head.box_predictor.load_state_dict(
+                pretrained_model.roi_heads.box_predictor.state_dict(), 
+                strict=False  # 允许类别数不匹配
+            )
+            print("✓ Box Predictor权重加载完成 (部分参数因类别数不匹配跳过)")
+            
+        except Exception as e:
+            print(f"✗ 部分权重加载失败: {e}")

@@ -129,13 +129,17 @@ def main():
         # 🎯 执行评估
         all_results = {}
         
-        # 检测评估 - 🆕 传递类别名称
+        # ============================================================================
+        # 🆕 关键修改：检测评估部分 - 使用新的DetectionEvaluator
+        # ============================================================================
         if args.eval_mode in ['detection', 'both']:
             logger.info("开始检测评估...")
-            from utils.evaluation import DetectionEvaluator  # 🆕 直接导入类
+            from utils.evaluation import DetectionEvaluator  # 🆕 使用新的评估器
             
-            # 🆕 创建评估器时传入类别名称
+            # 🆕 创建通用检测评估器，会自动检测模型类型
             det_evaluator = DetectionEvaluator(eval_config, class_names=class_names)
+            
+            # 🆕 执行评估（自动适配FasterRCNN或热图模型）
             det_results = det_evaluator.evaluate(model, dl_val, exp_dir)
             all_results['detection'] = det_results
             
@@ -146,8 +150,11 @@ def main():
                     logger.info(f"{key}: {value:.4f}")
                 else:
                     logger.info(f"{key}: {value}")
+        # ============================================================================
+        # 检测评估部分修改结束
+        # ============================================================================
         
-        # 增强评估  
+        # 增强评估 - 保持不变
         if args.eval_mode in ['enhancement', 'both']:
             logger.info("开始增强评估...")
             enh_results = evaluate_enhancement(

@@ -12,8 +12,9 @@ from ..enhancer.enhancer import ImprovedEnhancer
 from ..enhancer.En_adapter import FeatureFusionAdapter
 from ..detector.De_adapter import ResNetToFasterRCNNAdapter
 from ..detector.Detector_head import FasterRCNNHead
+from utils.weight_loader import FasterRCNNWeightLoader
 
-class CollaborativeMultiTaskModel(nn.Module):
+class CollaborativeMultiTaskModel(nn.Module,FasterRCNNWeightLoader):
     """
     协作多任务模型 - 完整集成FasterRCNN版本
     关键组件：
@@ -30,12 +31,10 @@ class CollaborativeMultiTaskModel(nn.Module):
         self.cfg = cfg
         self.training_mode_tag = training_mode
 
-        model_cfg = cfg.get('model', {})
-        backbone_cfg = model_cfg.get('backbone', {})
-        detector_cfg = model_cfg.get('detector', {})
-        enhancer_cfg = model_cfg.get('enhancer', {})
-
-        self.num_classes = model_cfg.get('num_classes', 81)  # COCO默认80类+背景
+        backbone_cfg = cfg.get('backbone', {})
+        detector_cfg = cfg.get('detector', {})
+        enhancer_cfg = cfg.get('enhancer', {})
+        self.num_classes = cfg.get('num_classes', 81)  # COCO默认80类+背景
 
         # 1) 共享编码器
         self.backbone = SharedEncoder(
@@ -59,6 +58,10 @@ class CollaborativeMultiTaskModel(nn.Module):
             in_channels=detector_cfg.get('adapter_out_channels', 256),
             detector_cfg=detector_cfg  # ✅ 传递完整配置
         )
+        
+        # 加载检测头权重
+        if detector_cfg.get('load_pretrained', True):
+            self._load_pretrained_weights()
 
         # 3) 增强路径
         # 3.1 特征融合适配器
@@ -150,13 +153,14 @@ class CollaborativeMultiTaskModel(nn.Module):
         image_sizes = [estimated_image_size] * batch_size
         
         if self.training:
-            if targets is None:
-                # 训练模式需要targets
-                detection_outputs = self.detector_head(detector_features, image_sizes, targets=None)
-            else:
+            # 统一逻辑：只要有targets就计算损失，无targets就推理
+            if targets is not None:
+                # 需要计算损失的模式（训练和验证）
                 detection_outputs = self.detector_head(detector_features, image_sizes, targets=targets)
+            else:
+                raise ValueError("训练或验证模式下需要提供targets")
         else:
-            # 推理模式
+            # 真正的推理模式（无targets）
             detection_outputs = self.detector_head(detector_features, image_sizes, targets=None)
 
         # 3) 增强路径
@@ -239,6 +243,7 @@ def create_multitask_model(cfg=None, training_mode="simulate_pretrain", pretrain
     except Exception as e:
         print(f"创建多任务模型失败: {e}")
         raise
+
 
 
 __all__ = ["CollaborativeMultiTaskModel", "create_multitask_model"]

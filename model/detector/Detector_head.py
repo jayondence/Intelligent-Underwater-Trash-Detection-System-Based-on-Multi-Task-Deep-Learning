@@ -12,7 +12,6 @@ class FasterRCNNHead(nn.Module):
     """
     def __init__(self, num_classes=81, in_channels=256,detector_cfg=None):
         super().__init__()
-        
         self.featmap_names = ['c2', 'c3', 'c4']
         num_feature_maps = len(self.featmap_names)
         self.detector_cfg = detector_cfg or {}
@@ -68,7 +67,7 @@ class FasterRCNNHead(nn.Module):
             batch_size_per_image=roi_cfg.get('batch_size_per_image', 512),
             positive_fraction=roi_cfg.get('positive_fraction', 0.25),
             bbox_reg_weights=None,
-            score_thresh=roi_cfg.get('score_thresh', 0.05),
+            score_thresh=roi_cfg.get('score_thresh', 0.01),
             nms_thresh=roi_cfg.get('nms_thresh', 0.5),
             detections_per_img=roi_cfg.get('detections_per_img', 100)
         )
@@ -168,6 +167,7 @@ class FasterRCNNHead(nn.Module):
                 losses = {'loss_default': torch.tensor(0.0, device=features.device)}
             
             return losses
+        
         else:
             # 推理模式
             rpn_output = self.rpn(images, features, None)
@@ -175,10 +175,11 @@ class FasterRCNNHead(nn.Module):
                 proposals, _ = rpn_output
             else:
                 proposals = rpn_output
-                
+            
             roi_output = self.roi_heads(features, proposals, image_sizes, None)
+            
             if isinstance(roi_output, tuple):
-                detections = roi_output[1]  # 取第二个元素（检测结果）
+                detections = roi_output[0]  # 🔑 注意：roi_output的以一个元素是检测结果，第二个是损失字典（推理模式下返回空字典）！
             else:
                 detections = roi_output
                 
