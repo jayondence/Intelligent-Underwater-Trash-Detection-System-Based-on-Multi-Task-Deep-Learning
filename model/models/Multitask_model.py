@@ -23,13 +23,12 @@ class CollaborativeMultiTaskModel(nn.Module,FasterRCNNWeightLoader):
     - 增强头 (带特征融合适配器)
     """
     
-    def __init__(self, cfg=None, pretrained_path=None, training_mode="simulate_pretrain", **kwargs):
+    def __init__(self, cfg=None, Enhancer_pretrained_path=None, **kwargs):
         super().__init__()
         
         # 配置处理
         cfg = cfg or {}
         self.cfg = cfg
-        self.training_mode_tag = training_mode
 
         backbone_cfg = cfg.get('backbone', {})
         detector_cfg = cfg.get('detector', {})
@@ -67,7 +66,7 @@ class CollaborativeMultiTaskModel(nn.Module,FasterRCNNWeightLoader):
         # 3.1 特征融合适配器
         adapter_out_channels = enhancer_cfg.get('adapter_out_channels', 256)
         fusion_method = enhancer_cfg.get('fusion_method', 'concat')
-        
+
         self.feature_adapter = FeatureFusionAdapter(
             out_channels=adapter_out_channels,
             fusion_method=fusion_method
@@ -91,33 +90,42 @@ class CollaborativeMultiTaskModel(nn.Module,FasterRCNNWeightLoader):
             with torch.no_grad():
                 self.enhancer.residual_scale.fill_(float(enhancer_cfg['residual_scale_init']))
 
-        # 4) 预训练加载
-        if training_mode == "load_pretrained" and pretrained_path:
-            self._load_pretrained_enhancer(pretrained_path)
+        # 4) 预训练加载 - 🆕 使用新的权重加载器
+        if Enhancer_pretrained_path:
+            self._load_pretrained_enhancer_v2(Enhancer_pretrained_path)
 
         # 确保参数可训练
         for module in [self.detector_adapter, self.detector_head, self.feature_adapter, self.enhancer]:
             for param in module.parameters():
                 param.requires_grad = True
 
-    def _load_pretrained_enhancer(self, pretrained_path):
-        """加载增强头预训练权重"""
-        if os.path.exists(pretrained_path):
-            try:
-                state = torch.load(pretrained_path, map_location='cpu')
-                cur_state = self.enhancer.state_dict()
-                matched = {k: v for k, v in state.items() 
-                          if k in cur_state and cur_state[k].shape == v.shape}
-                if matched:
-                    cur_state.update(matched)
-                    self.enhancer.load_state_dict(cur_state)
-                    print(f"加载增强头预训练权重: {len(matched)}/{len(cur_state)} 参数匹配")
-                else:
-                    print("增强头预训练权重不匹配")
-            except Exception as e:
-                print(f"加载增强头预训练失败: {e}")
-        else:
-            print(f"预训练文件不存在: {pretrained_path}")
+    def _load_pretrained_enhancer_v2(self, pretrained_path):
+        """使用新的增强权重加载器加载预训练权重"""
+        try:
+            from utils.weight_loader import EnhancerWeightLoader
+            
+            # 创建加载器实例
+            loader = EnhancerWeightLoader(verbose=True)
+            
+            # 加载权重（自动检测模式）
+            results = loader.load_weights(self, pretrained_path, load_mode="auto")
+            
+            # 输出加载结果摘要
+            total_loaded = 0
+            for module_name, count in results.items():
+                if isinstance(count, int):
+                    total_loaded += count
+                    print(f"✅ {module_name}: 加载了 {count} 个参数")
+                elif isinstance(count, dict):
+                    # 处理嵌套结果
+                    for sub_module, sub_count in count.items():
+                        total_loaded += sub_count
+                        print(f"✅ {module_name}.{sub_module}: 加载了 {sub_count} 个参数")
+            
+            print(f"🎉 增强预训练权重加载完成！总共加载了 {total_loaded} 个参数")
+            
+        except Exception as e:
+            print(f"❌ 增强权重加载失败: {e}")
 
     def forward(self, x: torch.Tensor, targets=None, return_aux: bool = False, training_mode: bool = None):
         """
@@ -236,7 +244,6 @@ def create_multitask_model(cfg=None, training_mode="simulate_pretrain", pretrain
     try:
         model = CollaborativeMultiTaskModel(
             cfg=cfg, 
-            training_mode=training_mode, 
             pretrained_path=pretrained_path
         )
         return model

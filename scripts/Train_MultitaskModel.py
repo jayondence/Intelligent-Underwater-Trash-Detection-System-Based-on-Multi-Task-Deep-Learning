@@ -58,17 +58,17 @@ def main():
 
         # 模型初始化
         logger.info("初始化模型...")
-        # 从 training 节读取训练模式与增强器预训练路径
-        training_mode = training_config.get('training_mode', 'simulate_pretrain')
+        # 从 training 节读取增强器预训练路径
         pretrained_path = training_config.get('pretrained_enhancer_path', None)
-        if training_mode == 'load_pretrained' and pretrained_path:
+        if pretrained_path:
             logger.info(f"增强器预训练权重路径: {pretrained_path}")
+        else:
+            logger.info("未指定增强器预训练权重路径，增强器将随机初始化。")
 
         # 统一使用 create_multitask_model（与前面 model.py 对齐）
         from model.models.Multitask_model import create_multitask_model
         model = create_multitask_model(
             cfg=full_config,
-            training_mode=training_mode,
             pretrained_path=pretrained_path
         ).to(device)
                 
