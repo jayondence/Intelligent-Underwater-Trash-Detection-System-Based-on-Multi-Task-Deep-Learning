@@ -44,7 +44,7 @@ model:
       bg_iou_thresh: 0.5      # 背景IoU阈值
       batch_size_per_image: 512  # 每张图像的批大小
       positive_fraction: 0.25   # 正样本比例
-      score_thresh: 0.01       # 分数阈值
+      score_thresh: 0.05       # 分数阈值
       nms_thresh: 0.5         # NMS阈值
       detections_per_img: 100  # 每张图像的最大检测数
     
@@ -94,9 +94,37 @@ training:
   log_interval: 100
   train_modules: ['neck', 'det_head', 'enhancer']
   
+  # 🎯 渐进解冻策略配置
+  freeze_strategy:
+    enabled: true
+    # 训练阶段配置
+    stages:
+      - name: "stage1_stability"  # 阶段1：稳定性过渡
+        epochs: 10 # 建议设为固定值，其意义在于保证检测器适应优先
+        description: "冻结增强器，让检测任务先适应"
+        freeze_modules: ["enhancer", "feature_adapter"]  # 冻结的模块
+        unfreeze_modules: []  # 解冻的模块（此阶段为空）
+        
+      - name: "stage2_joint_tuning"  # 阶段2：联合微调
+        epochs: 40 # 虚设：解冻后的所有训练轮数都视为“联合微调”，没有限制
+        description: "解冻所有模块，进行联合训练"
+        freeze_modules: []  # 不冻结任何模块
+        unfreeze_modules: ["enhancer", "feature_adapter"]  # 解冻的模块
+  
+  # 🎯 差异化学习率配置
+  differential_learning_rate:
+    enabled: true
+    # 各模块相对于基础学习率的乘子
+    multipliers:
+      backbone: 0.1           # 编码器：基础学习率的0.1倍（微调）
+      detector_head: 1.0       # 检测头：基础学习率（快速适应）
+      detector_adapter: 1.0    # 检测适配器：基础学习率
+      enhancer: 0.01           # 增强头：基础学习率的0.01倍（轻微调整）
+      feature_adapter: 0.1     # 特征融合适配器：基础学习率的0.1倍
+  
   # 🎯 优化器配置
   optimizer:
-    type: "Adam"
+    type: "Adam" # Adam | SGD
     lr: 0.0001
     weight_decay: 0.0005
   

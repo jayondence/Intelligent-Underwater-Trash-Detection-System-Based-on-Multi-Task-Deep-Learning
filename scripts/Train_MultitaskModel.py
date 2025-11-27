@@ -8,7 +8,7 @@ from utils.config_loader import get_config
 from utils.logger import setup_logging, get_logger
 from engines.multitask_trainer import Trainer
 from losses.multitask_loss import MultiTaskLoss
-from utils.training import create_optimizer_improved, create_scheduler_improved
+from utils.training import create_optimizer_improved, create_scheduler_improved,setup_training_phases
 from utils.load_dataset import load_TrashCan_dataset
 from pathlib import Path
 
@@ -103,11 +103,35 @@ def main():
 
         # 训练循环
         logger.info("开始训练循环...")
-        epochs = training_config.get('epochs', 2)
+        epochs = training_config.get('epochs', 50)
         best_loss = float('inf')
-
+        
+        # 设置训练阶段
+        phase_manager = setup_training_phases(training_config)
+        
         for epoch in range(1, epochs + 1):
-            logger.info(f"Epoch {epoch}/{epochs}")
+            # 阶段切换检查
+            if phase_manager and phase_manager['stages']:
+                current_stage_idx = phase_manager['current_stage']
+                current_stage = phase_manager['stages'][current_stage_idx]
+                phase_elapsed = epoch - phase_manager['stage_start_epoch']
+                
+                # 检查是否需要切换到下一阶段
+                if phase_elapsed >= current_stage['epochs'] and current_stage_idx < len(phase_manager['stages']) - 1:
+                    # 切换到下一阶段
+                    phase_manager['current_stage'] += 1
+                    phase_manager['stage_start_epoch'] = epoch
+                    next_stage = phase_manager['stages'][phase_manager['current_stage']]
+                    
+                    logger.info(f"切换到训练阶段: {next_stage['name']}")
+                    logger.info(f"阶段描述: {next_stage['description']}")
+                    
+                    # 更新训练配置中的当前阶段信息
+                    training_config['current_training_stage'] = phase_manager['current_stage']
+                    
+                    # 重新创建优化器以应用新的冻结策略
+                    optimizer = create_optimizer_improved(model, training_config)
+                    trainer.optimizer = optimizer
 
             train_stats = trainer.train_epoch(dl_train, epoch, log_interval=training_config.get('log_interval', 100))
             val_stats = trainer.validate_epoch(dl_val, epoch)
