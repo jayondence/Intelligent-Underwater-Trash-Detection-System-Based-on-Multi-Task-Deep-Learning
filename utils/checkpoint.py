@@ -5,14 +5,14 @@ import json
 from pathlib import Path
 from typing import Dict, Any, Optional
 from datetime import datetime
-from .logging import get_logger
+from .logger import get_logger
 
 logger = get_logger(__name__)
 
 class CheckpointManager:
     """检查点管理器 - 支持间隔保存"""
     
-    def __init__(self, checkpoint_dir: Path, checkpoint_interval: int = 5):
+    def __init__(self, checkpoint_dir: Path, checkpoint_interval: int = 1):
         """
         初始化检查点管理器
         

@@ -4,7 +4,7 @@ import argparse
 
 # 使用绝对导入
 from utils.experiment import ExperimentManager, ExperimentComparator
-from utils.logging import setup_logging, get_logger
+from utils.logger import setup_logging, get_logger
 from pathlib import Path
 import yaml
 

@@ -7,11 +7,11 @@ from torch.utils.data import DataLoader
 import logging
 
 # 使用绝对导入
-from configs import get_config
-from utils.logging import setup_logging, get_logger
+from utils.config_loader import get_config
+from utils.logger import setup_logging, get_logger
 from utils.evaluation import evaluate_detection, evaluate_enhancement, generate_comprehensive_report
-from data.multitask_dataset import MultiTaskDataset, multitask_collate
-from models.multitask_model import MultiTaskModel
+from dataloader.TrashCan_dataloader import MultiTaskDataset, multitask_collate
+from model.models.Multitask_model import CollaborativeMultiTaskModel
 from pathlib import Path
 import yaml
 from utils.load_dataset import load_existing_data_config
@@ -109,7 +109,7 @@ def main():
         
         # 🎯 模型加载 - 保持兼容
         logger.info("加载模型...")
-        model = MultiTaskModel(cfg=model_config)
+        model = CollaborativeMultiTaskModel(cfg=model_config)
         model.to(device)
         
         # 加载权重（宽松模式）
@@ -129,13 +129,17 @@ def main():
         # 🎯 执行评估
         all_results = {}
         
-        # 检测评估 - 🆕 传递类别名称
+        # ============================================================================
+        # 🆕 关键修改：检测评估部分 - 使用新的DetectionEvaluator
+        # ============================================================================
         if args.eval_mode in ['detection', 'both']:
             logger.info("开始检测评估...")
-            from utils.evaluation import DetectionEvaluator  # 🆕 直接导入类
+            from utils.evaluation import DetectionEvaluator  # 🆕 使用新的评估器
             
-            # 🆕 创建评估器时传入类别名称
+            # 🆕 创建通用检测评估器，会自动检测模型类型
             det_evaluator = DetectionEvaluator(eval_config, class_names=class_names)
+            
+            # 🆕 执行评估（自动适配FasterRCNN或热图模型）
             det_results = det_evaluator.evaluate(model, dl_val, exp_dir)
             all_results['detection'] = det_results
             
@@ -146,8 +150,11 @@ def main():
                     logger.info(f"{key}: {value:.4f}")
                 else:
                     logger.info(f"{key}: {value}")
+        # ============================================================================
+        # 检测评估部分修改结束
+        # ============================================================================
         
-        # 增强评估  
+        # 增强评估 - 保持不变
         if args.eval_mode in ['enhancement', 'both']:
             logger.info("开始增强评估...")
             enh_results = evaluate_enhancement(

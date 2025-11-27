@@ -7,88 +7,130 @@ experiment:
   created: "auto"
 
 # 🎯 训练模式配置
-training_mode: "simulate_pretrain"  # simulate_pretrain | load_pretrained
-pretrained_enhancer_path: ""  # 预训练权重路径，仅在load_pretrained模式下使用
-
-dataset:
-  name: "trashcan_dataset"
-  train_path: "dataset/instance_version/instances_train_trashcan.json"
-  val_path: "dataset/instance_version/instances_val_trashcan.json"
-  train_images_root: "dataset/instance_version/train"
-  val_images_root: "dataset/instance_version/val"
-  input_size: [160, 160]
-  num_workers: 4
-  
-  classes:
-    - animal_crab 
-    - animal_eel
-    - animal_etc  
-    - animal_fish
-    - animal_shells
-    - animal_starfish
-    - plant
-    - rov
-    - trash_bag
-    - trash_bottle
-    - trash_can
-    - trash_branch
-    - trash_clothing
-    - trash_container
-    - trash_cup
-    - trash_net
-    - trash_pipe
-    - trash_rope
-    - trash_snack_wrapper
-    - trash_tarp
-    - trash_unknown_instance
-    - trash_wreckage
+pretrained_enhancer_path: ""  # 预训练权重路径
 
 model:
-  # 🎯 基础配置
-  name: "collaborative_multitask_model"
-  input_channels: 3
-  num_classes: 22
+  num_classes: 23 #类别数量+背景
   
-  # 🎯 Backbone配置
   backbone:
-    type: "enhanced_conv"
-    base_features: 16
-    out_channels: 128  # 16*8=128，与backbone.py中一致
+    pretrained: true
+    freeze_stages: [] # 先冻结浅层，稳态微调
   
-  # 🎯 检测头配置
+  # 🎯 检测头配置 - 新增部分
   detector:
-    type: "improved_detector_head"
-    hidden_channels: 64
-    num_anchors: 1
-    dropout_rate: 0.1
+    num_anchors: 3
+    adapter_out_channels: 256  # 适配器输出通道数
+    load_pretrained: true  # 加载FasterRCNN检测头官方权重
+    
+    # RPN配置
+    rpn:
+      anchor_sizes: [[32], [64], [128], [256], [512]]  # 锚框尺寸
+      aspect_ratios: [[0.5, 1.0, 2.0]]  # 锚框宽高比
+      fg_iou_thresh: 0.7      # 前景IoU阈值
+      bg_iou_thresh: 0.3      # 背景IoU阈值
+      batch_size_per_image: 256  # 每张图像的批大小
+      positive_fraction: 0.5   # 正样本比例
+      pre_nms_top_n: 
+        training: 2000
+        testing: 1000
+      post_nms_top_n:
+        training: 2000  
+        testing: 1000
+      nms_thresh: 0.7         # NMS阈值
+    
+    # ROI Heads配置
+    roi:
+      fg_iou_thresh: 0.5      # 前景IoU阈值
+      bg_iou_thresh: 0.5      # 背景IoU阈值
+      batch_size_per_image: 512  # 每张图像的批大小
+      positive_fraction: 0.25   # 正样本比例
+      score_thresh: 0.05       # 分数阈值
+      nms_thresh: 0.5         # NMS阈值
+      detections_per_img: 100  # 每张图像的最大检测数
+    
+    # 特征适配器配置
+    adapter:
+      out_channels: 256       # 输出通道数
+      use_attention: true     # 是否使用注意力机制
+      attention_reduction: 16 # 注意力降维比例
+    
+    # 注意力机制配置
+    attention:
+      reduction: 16           # 通道注意力降维比例
+      spatial_kernel_size: 7  # 空间注意力卷积核大小
+      use_channel_attention: true  # 使用通道注意力
+      use_spatial_attention: true  # 使用空间注意力
   
-  # 🎯 增强头配置
   enhancer:
-    type: "improved_enhancer"
-    base_features: 32
+    adapter_out_channels: 256
+    fusion_method: "concat"  # add | concat
+    input_key: p3
+    in_channels: 256
+    skip_key: c1
+    skip_c1_channels: 256
+    base_channels: 32
+    num_upsamples: 3
     use_residual: true
+    residual_scale_init: 0.1
+
   
-  # 🎯 多任务损失权重配置
+loss:
+  enhancer:
+    use_perceptual: False          # 控制是否使用感知损失
+    l1_weight: 1.0               # 像素损失权重
+    perceptual_weight: 1.0        # 感知损失权重
+    perceptual_layers: ['relu1_2','relu2_2']  # 轻量化：只使用浅层
+    layer_weights: [1.0, 0.5]     # 层权重
+  
   multitask:
-    det_loss_weight: 1.0
-    cls_loss_weight: 0.5
-    enh_loss_weight: 0.3
-    consistency_weight: 0.05
+    det_loss_weight: 1.0          # 检测主导
+    enh_loss_weight: 0.1          # 增强损失权重
+    consistency_weight: 0.05       # 一致性损失权重
+  
 
 training:
-  epochs: 2
+  epochs: 1
   batch_size: 4
   log_interval: 100
+  train_modules: ['neck', 'det_head', 'enhancer']
+  
+  # 🎯 渐进解冻策略配置
+  freeze_strategy:
+    enabled: true
+    # 训练阶段配置
+    stages:
+      - name: "stage1_stability"  # 阶段1：稳定性过渡
+        epochs: 10 # 建议设为固定值，其意义在于保证检测器适应优先
+        description: "冻结增强器，让检测任务先适应"
+        freeze_modules: ["enhancer", "feature_adapter"]  # 冻结的模块
+        unfreeze_modules: []  # 解冻的模块（此阶段为空）
+        
+      - name: "stage2_joint_tuning"  # 阶段2：联合微调
+        epochs: 40 # 虚设：解冻后的所有训练轮数都视为“联合微调”，没有限制
+        description: "解冻所有模块，进行联合训练"
+        freeze_modules: []  # 不冻结任何模块
+        unfreeze_modules: ["enhancer", "feature_adapter"]  # 解冻的模块
+  
+  # 🎯 差异化学习率配置
+  differential_learning_rate:
+    enabled: true
+    # 各模块相对于基础学习率的乘子
+    multipliers:
+      backbone: 0.1           # 编码器：基础学习率的0.1倍（微调）
+      detector_head: 1.0       # 检测头：基础学习率（快速适应）
+      detector_adapter: 1.0    # 检测适配器：基础学习率
+      enhancer: 0.01           # 增强头：基础学习率的0.01倍（轻微调整）
+      feature_adapter: 0.1     # 特征融合适配器：基础学习率的0.1倍
   
   # 🎯 优化器配置
   optimizer:
-    type: "Adam"
+    type: "Adam" # Adam | SGD
     lr: 0.0001
     weight_decay: 0.0005
   
   # 🎯 学习率调度器
   scheduler:
-    enabled: false
+    enabled: true
     type: "StepLR"
     step_size: 10
     gamma: 0.1

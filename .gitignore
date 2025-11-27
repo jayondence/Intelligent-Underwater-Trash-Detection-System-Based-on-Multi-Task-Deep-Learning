@@ -67,9 +67,14 @@ checkpoints/
 .DS_Store
 Thumbs.db
 
+# weights
+weights/
+
 # dataset
-dataset/
+TrashCan_dataset/
+UIEB_dataset/
 
 # Ignore experiment results
 experiments/
 stay/
+enhancer_evaluation/
