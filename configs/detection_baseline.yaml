@@ -1,0 +1,48 @@
+experiment:
+  name: "baseline_resnet50_faster_rcnn"
+  description: "纯检测基线:ResNet50 + FPN + FasterRCNN (无增强头)"
+
+data:
+  train_img_root: "./dataset/instance_version/train" 
+  val_img_root:   "./dataset/instance_version/val"
+  train_json: "./dataset/instance_version/instances_train_final.json"
+  val_json: "./dataset/instance_version/instances_val_trash_only.json"
+  
+  input_size: [640, 640]
+  num_workers: 0
+  
+  classes:
+    - animal_crab 
+    - animal_eel
+    - animal_etc  
+    - animal_fish
+    - animal_shells
+    - animal_starfish
+    - plant
+    - rov
+    - trash_bag
+    - trash_bottle
+    - trash_can
+    - trash_branch
+    - trash_clothing
+    - trash_container
+    - trash_cup
+    - trash_net
+    - trash_pipe
+    - trash_rope
+    - trash_snack_wrapper
+    - trash_tarp
+    - trash_unknown_instance
+    - trash_wreckage
+
+model:
+  num_classes: 23     # 22类物体 + 1类背景
+  pretrained: true    # 使用 ImageNet 预训练的 ResNet50
+
+training:
+  epochs: 1
+  lr: 0.01         
+  device: "cuda"
+  save_dir: "checkpoints/baseline_detection"
+  log_interval: 20
+  batch_size: 8
