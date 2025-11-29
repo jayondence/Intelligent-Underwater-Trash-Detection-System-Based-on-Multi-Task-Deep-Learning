@@ -3,6 +3,16 @@
 增强头单独预训练脚本 - 集成训练和评估功能
 按照计划书阶段一：让共享编码器与增强头学会"什么是好图像"
 """
+import sys
+import os
+
+# 🌟 获取当前脚本所在的目录 (比如 .../scripts)
+current_dir = os.path.dirname(os.path.abspath(__file__))
+# 🌟 获取上一级目录 (也就是项目根目录)
+project_root = os.path.dirname(current_dir)
+# 🌟 把根目录加入到 Python 的搜索路径中
+sys.path.append(project_root) 
+
 import torch
 import yaml
 import os
@@ -200,7 +210,7 @@ def _create_default_config(config_path):
     
     default_config = {
         'data': {
-            'root_dir': '/path/to/your/UIEB/dataset',
+            'root_dir': './dataset/UIEB-dataset',
             'patch_size': 256,
             'num_workers': 4,
             'train_ratio': 0.8
