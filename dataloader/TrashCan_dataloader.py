@@ -1,5 +1,5 @@
 # data/multitask_dataset.py
-"""多任务水下垃圾检测数据集 - 稳定版本"""
+"""多任务水下垃圾检测数据集 - 修正版本"""
 
 from typing import List, Optional, Tuple
 import os
@@ -136,41 +136,64 @@ class MultiTaskDataset(Dataset):
 
         return {'boxes': boxes, 'labels': labels}
 
+    def _apply_safe_augmentation(self, img: np.ndarray) -> np.ndarray:
+        """
+        应用安全的数据增强 - 仅使用不影响几何结构的增强方法
+        确保检测和增强任务看到相同的图像内容
+        """
+        if not self.aug:
+            return img
+            
+        augmented = img.copy()
+        
+        # 仅使用不影响边界框的增强方法
+        # 1. 亮度调整
+        if random.random() < 0.3:
+            alpha = random.uniform(0.7, 1.3)  # 亮度因子
+            beta = random.randint(-20, 20)    # 对比度偏移
+            augmented = cv2.convertScaleAbs(augmented, alpha=alpha, beta=beta)
+        
+        # 2. 高斯噪声
+        if random.random() < 0.2:
+            noise = np.random.normal(0, random.uniform(5, 15), augmented.shape)
+            augmented = cv2.add(augmented, noise.astype(np.uint8))
+        
+        # 3. 高斯模糊
+        if random.random() < 0.2:
+            kernel_size = random.choice([3, 5])
+            augmented = cv2.GaussianBlur(augmented, (kernel_size, kernel_size), 0)
+        
+        return augmented
+
     def __getitem__(self, idx: int):
-        """获取数据项 - 🎯 关键：始终提供增强目标作为监督信号"""
+        """获取数据项 - 修正版本：保持检测与增强任务的几何一致性"""
         item = self.annotations[idx]
         img_path = item.get('image_path') or item.get('file_name')
         
         if not img_path:
             raise ValueError(f"注解项 {idx} 中缺少图像路径")
         
-        # 加载图像
+        # 1. 加载原始图像
         img = self._load_image(img_path)
         orig_h, orig_w = img.shape[:2]
 
-        # 数据增强
-        if self.aug:
-            if random.random() < 0.5:
-                img = cv2.flip(img, 1)  # 水平翻转
-            if random.random() < 0.1:
-                angle = random.uniform(-15, 15)
-                M = cv2.getRotationMatrix2D((orig_w/2, orig_h/2), angle, 1.0)
-                img = cv2.warpAffine(img, M, (orig_w, orig_h), flags=cv2.INTER_LINEAR)
+        # 2. 应用安全的数据增强（同时影响检测和增强任务）
+        img = self._apply_safe_augmentation(img)
 
-        # 调整尺寸
+        # 3. 调整图像尺寸
         img_resized = _resize_image(img, self.input_size)
 
-        # 🎯 关键修改：始终生成传统算法增强目标
-        # 这为增强器提供了明确的监督信号，避免训练不稳定
+        # 4. 基于相同的图像生成增强目标
+        # 🎯 关键：增强目标与检测输入基于相同的图像内容
         if self.enh_mode == 'hist_eq':
             enh_target = generate_enhancement_hist_eq(img_resized)
         else:
             enh_target = generate_enhancement_color_correction(img_resized)
 
-        # 解析检测目标
+        # 5. 解析检测目标（无需几何变换，保持原始坐标）
         det_target = self._parse_detection_targets(item, (orig_h, orig_w))
 
-        # 转换为Tensor
+        # 6. 转换为Tensor
         img_tensor = torch.from_numpy(_normalize(img_resized))
         enh_tensor = torch.from_numpy(_normalize(enh_target))
         boxes = torch.from_numpy(det_target['boxes']).float()

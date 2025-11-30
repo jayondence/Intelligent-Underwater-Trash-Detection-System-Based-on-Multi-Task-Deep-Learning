@@ -15,7 +15,7 @@ model:
 
 training:
   batch_size: 16
-  epochs: 50
+  epochs: 3
   lr: 0.0005 #原先为0.0001
   save_dir: "./checkpoints/enhancer_pretrain"  # 指定保存模型的目录
   save_interval: 10
@@ -28,7 +28,7 @@ loss:
 
 evaluation:
   enabled: true # 是否在训练后自动进行评估
-  weight_path: "checkpoints/enhancer_pretrain/enhancer_best.pth"  # 评估使用的权重路径，为空时使用最新训练权重
+  weight_path: "./weights/enhancer_best.pth"  # 评估使用的权重路径，为空时使用最新训练权重
   load_mode: "auto"  # 权重加载模式: auto, enhancer, enhancer_adapter, full
   output_dir: "./enhancer_evaluation"  # 评估结果保存目录
   batch_size: 8  # 评估时的批大小

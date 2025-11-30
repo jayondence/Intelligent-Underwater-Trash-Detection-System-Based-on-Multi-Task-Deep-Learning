@@ -6,9 +6,6 @@ experiment:
   author: "你的团队"
   created: "auto"
 
-# 🎯 训练模式配置
-pretrained_enhancer_path: ""  # 预训练权重路径
-
 model:
   num_classes: 23 #类别数量+背景
   
@@ -62,6 +59,8 @@ model:
       use_spatial_attention: true  # 使用空间注意力
   
   enhancer:
+    # 🎯 训练模式配置
+    pretrained_enhancer_path: "./weights/enhancer_best.pth"  # 预训练权重路径
     adapter_out_channels: 256
     fusion_method: "concat"  # add | concat
     input_key: p3
@@ -92,7 +91,6 @@ training:
   epochs: 1
   batch_size: 4
   log_interval: 100
-  train_modules: ['neck', 'det_head', 'enhancer']
   
   # 🎯 渐进解冻策略配置
   freeze_strategy:

@@ -58,8 +58,10 @@ def main():
 
         # 模型初始化
         logger.info("初始化模型...")
-        # 从 training 节读取增强器预训练路径
-        pretrained_path = training_config.get('pretrained_enhancer_path', None)
+
+        # 从 model/enhancer 节读取增强器预训练路径
+        enhancer_pretrained_weight = model_config.get('enhancer', None)
+        pretrained_path = enhancer_pretrained_weight.get('pretrained_enhancer_path', None)
         if pretrained_path:
             logger.info(f"增强器预训练权重路径: {pretrained_path}")
         else:
@@ -69,7 +71,7 @@ def main():
         from model.models.Multitask_model import create_multitask_model
         model = create_multitask_model(
             cfg=full_config,
-            pretrained_path=pretrained_path
+            Enhancer_pretrained_path=pretrained_path
         ).to(device)
                 
         # 损失函数

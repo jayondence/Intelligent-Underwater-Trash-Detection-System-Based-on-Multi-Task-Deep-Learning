@@ -7,8 +7,31 @@ import datetime
 from tqdm import tqdm
 import torch.nn.functional as F
 import torchvision
+import matplotlib.pyplot as plt
 
-#新增边缘损失
+# 🆕 简单可视化函数 - 英文标签
+def plot_simple_loss_curves(train_losses, val_losses, save_path):
+    """简单绘制损失曲线 - 英文标签"""
+    plt.figure(figsize=(10, 6))
+    
+    epochs = range(1, len(train_losses) + 1)
+    
+    plt.plot(epochs, train_losses, 'b-', label='Train Loss', linewidth=2)
+    plt.plot(epochs, val_losses, 'r-', label='Validation Loss', linewidth=2)
+    
+    plt.xlabel('Epoch')
+    plt.ylabel('Loss')
+    plt.title('Training and Validation Loss Curves')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    # 保存图片
+    plt.savefig(save_path, dpi=300, bbox_inches='tight')
+    plt.close()
+    
+    print(f"📊 Loss curve saved: {save_path}")
+
+# 边缘损失
 def edge_loss(pred, target):
     """计算边缘损失 (基于 Sobel 算子)"""
     device = pred.device
@@ -28,6 +51,7 @@ def edge_loss(pred, target):
     
     # 计算梯度的 L1 损失
     return F.l1_loss(pred_gx, target_gx) + F.l1_loss(pred_gy, target_gy)
+
 class EnhancerTrainer:
     """增强头训练器 - 适配YAML配置版本"""
     
@@ -56,8 +80,8 @@ class EnhancerTrainer:
         # 创建保存目录
         os.makedirs(config['save_dir'], exist_ok=True)
         
-        print("✅ 训练器初始化完成")
-        
+        print("✅ Trainer initialized")
+
     def _setup_optimizer(self):
         """设置优化器 - 只训练增强头和适配器"""
         # 获取需要训练的参数
@@ -66,12 +90,10 @@ class EnhancerTrainer:
             if 'enhancer' in name or 'adapter' in name:
                 param.requires_grad = True
                 trainable_params.append(param)
-                # print(f"✅ 训练参数: {name}")
             else:
                 param.requires_grad = False
-                # print(f"🔒 冻结参数: {name}")
         
-        print(f"📊 可训练参数数量: {sum(p.numel() for p in trainable_params):,}")
+        print(f"📊 Trainable parameters: {sum(p.numel() for p in trainable_params):,}")
         
         return optim.Adam(
             trainable_params, 
@@ -89,19 +111,16 @@ class EnhancerTrainer:
                 
                 # 感知损失（如果配置了）
                 if config.get('use_perceptual_loss', False):
-                    # 使用新的权重加载方式
                     try:
-                        # 方法1：使用最新权重
                         vgg = torchvision.models.vgg16(weights=torchvision.models.VGG16_Weights.IMAGENET1K_V1).features[:16]
                     except:
-                        # 方法2：兼容旧版本
                         vgg = torchvision.models.vgg16(pretrained=True).features[:16]
                     
                     for param in vgg.parameters():
                         param.requires_grad = False
                     self.vgg = vgg.to(config['device'])
                     self.vgg.eval()
-                    print("✅ VGG16感知损失加载完成")
+                    print("✅ VGG16 perceptual loss loaded")
                 else:
                     self.vgg = None
                     
@@ -117,11 +136,10 @@ class EnhancerTrainer:
                     pred_features = self.vgg(self._normalize(pred))
                     perceptual_loss = F.l1_loss(pred_features, target_features)
                 
-                
-                #3.边缘损失
+                # 边缘损失
                 e_loss = edge_loss(pred, target)
+                
                 # 总损失计算
-                # 权重建议: L1(1.0) + Perceptual(权重在yaml配) + Edge(0.5)
                 p_weight = self.config.get('perceptual_weight', 0.1)
                 total_loss = l1_loss + p_weight * perceptual_loss + 0.5 * e_loss
                 
@@ -130,6 +148,7 @@ class EnhancerTrainer:
                     'perceptual_loss': perceptual_loss,
                     'edge_loss': e_loss
                 }
+            
             def _normalize(self, x):
                 # VGG网络需要的标准化
                 mean = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1).to(x.device)
@@ -144,37 +163,27 @@ class EnhancerTrainer:
         epoch_loss = 0
         num_batches = len(self.train_loader)
         
-        progress_bar = tqdm(self.train_loader, desc=f'训练 Epoch {self.current_epoch}')
+        progress_bar = tqdm(self.train_loader, desc=f'Train Epoch {self.current_epoch}')
         
         for batch_idx, (raw_imgs, ref_imgs) in enumerate(progress_bar):
-            # 移动到设备
             raw_imgs = raw_imgs.to(self.device)
             ref_imgs = ref_imgs.to(self.device)
             
-            # 前向传播
             self.optimizer.zero_grad()
             enhanced_imgs = self.model(raw_imgs)
             
-            # 计算损失
             total_loss, loss_dict = self.criterion(enhanced_imgs, ref_imgs)
-            
-            # 反向传播
             total_loss.backward()
             
-            # 梯度裁剪
             if self.config.get('grad_clip', 0) > 0:
                 torch.nn.utils.clip_grad_norm_(
                     self.model.parameters(), 
                     self.config['grad_clip']
                 )
             
-            # 优化步骤
             self.optimizer.step()
-            
-            # 更新统计信息
             epoch_loss += total_loss.item()
             
-            # 更新进度条
             progress_bar.set_postfix({
                 'Loss': f'{total_loss.item():.4f}',
                 'L1': f'{loss_dict["l1_loss"].item():.4f}'
@@ -189,18 +198,17 @@ class EnhancerTrainer:
         num_batches = len(self.val_loader)
         
         with torch.no_grad():
-            for raw_imgs, ref_imgs in tqdm(self.val_loader, desc='验证'):
+            for raw_imgs, ref_imgs in tqdm(self.val_loader, desc='Validation'):
                 raw_imgs = raw_imgs.to(self.device)
                 ref_imgs = ref_imgs.to(self.device)
                 
                 enhanced_imgs = self.model(raw_imgs)
                 total_loss, _ = self.criterion(enhanced_imgs, ref_imgs)
-                
                 val_loss += total_loss.item()
         
         return val_loss / num_batches
     
-    def save_enhancer_weights(self, epoch, is_best=True):
+    def save_enhancer_weights(self, epoch, is_best=False,checkpoint_type="best"):
         """保存检查点 - 支持多种格式"""
         checkpoint_format = self.config.get('checkpoint_format', ["full", "enhancer_adapter","enhancer_only"])
         
@@ -210,43 +218,40 @@ class EnhancerTrainer:
         )
         
         # 根据配置保存不同格式
-        if "full" in checkpoint_format:
-            # 保存完整模型权重
-            full_checkpoint = {
-                'epoch': epoch,
-                'enhancer_state_dict': self.model.enhancer.state_dict(),
-                'adapter_state_dict': self.model.adapter.state_dict(),
-                'encoder_state_dict': self.model.backbone.state_dict(),
-                'optimizer_state_dict': self.optimizer.state_dict(),
-                'train_loss': self.train_losses,
-                'val_loss': self.val_losses,
-                'config': self.config
-            }
-            checkpoint_path = base_save_path + '_full.pth'
-            torch.save(full_checkpoint, checkpoint_path)
-            print(f"💾 完整模型权重已保存: {checkpoint_path}")
-            
-        if "enhancer_adapter" in checkpoint_format:
-            # 保存增强头+适配器权重
-            enhancer_adapter_checkpoint = {
-                'enhancer': self.model.enhancer.state_dict(),
-                'adapter': self.model.adapter.state_dict()
-            }
-            checkpoint_path = base_save_path + '_enhancer_adapter.pth'
-            torch.save(enhancer_adapter_checkpoint, checkpoint_path)
-            print(f"💾 增强头+适配器权重已保存: {checkpoint_path}")
-            
-        if "enhancer_only" in checkpoint_format:
-            # 仅保存增强头权重
-            enhancer_checkpoint = self.model.enhancer.state_dict()
-            checkpoint_path = base_save_path + '_enhancer_only.pth'
-            torch.save(enhancer_checkpoint, checkpoint_path)
-            print(f"💾 增强头权重已保存: {checkpoint_path}")
+        if checkpoint_type=="regular":
+            if "full" in checkpoint_format:
+                full_checkpoint = {
+                    'epoch': epoch,
+                    'enhancer_state_dict': self.model.enhancer.state_dict(),
+                    'adapter_state_dict': self.model.adapter.state_dict(),
+                    'encoder_state_dict': self.model.backbone.state_dict(),
+                    'optimizer_state_dict': self.optimizer.state_dict(),
+                    'train_loss': self.train_losses,
+                    'val_loss': self.val_losses,
+                    'config': self.config
+                }
+                checkpoint_path = base_save_path + '_full.pth'
+                torch.save(full_checkpoint, checkpoint_path)
+                print(f"💾 Full model saved: {checkpoint_path}")
+                
+            if "enhancer_adapter" in checkpoint_format:
+                enhancer_adapter_checkpoint = {
+                    'enhancer': self.model.enhancer.state_dict(),
+                    'adapter': self.model.adapter.state_dict()
+                }
+                checkpoint_path = base_save_path + '_enhancer_adapter.pth'
+                torch.save(enhancer_adapter_checkpoint, checkpoint_path)
+                print(f"💾 Enhancer+adapter saved: {checkpoint_path}")
+                
+            if "enhancer_only" in checkpoint_format:
+                enhancer_checkpoint = self.model.enhancer.state_dict()
+                checkpoint_path = base_save_path + '_enhancer_only.pth'
+                torch.save(enhancer_checkpoint, checkpoint_path)
+                print(f"💾 Enhancer only saved: {checkpoint_path}")
         
-        # 保存最佳模型
-        if is_best:
+        # 🆕 只有最佳模型时才保存最佳模型文件
+        if checkpoint_type=="best" and is_best:
             best_path = os.path.join(self.config['save_dir'], 'enhancer_best.pth')
-            # 最佳模型总是保存完整格式
             best_checkpoint = {
                 'epoch': epoch,
                 'enhancer_state_dict': self.model.enhancer.state_dict(),
@@ -258,18 +263,18 @@ class EnhancerTrainer:
                 'config': self.config
             }
             torch.save(best_checkpoint, best_path)
-            print(f"🏆 最佳模型已保存: {best_path}")
+            print(f"🏆 Best model saved: {best_path}")
     
     def train(self):
         """主训练循环"""
-        print("🎯 开始增强头预训练...")
+        print("🎯 Start enhancer pre-training...")
         start_time = time.time()
         
         for epoch in range(self.current_epoch, self.config['epochs']):
             self.current_epoch = epoch
             
             print(f"\n{'='*50}")
-            print(f"纪元 [{epoch+1}/{self.config['epochs']}]")
+            print(f"Epoch [{epoch+1}/{self.config['epochs']}]")
             print(f"{'='*50}")
             
             # 训练
@@ -281,26 +286,38 @@ class EnhancerTrainer:
             self.val_losses.append(val_loss)
             
             # 打印结果
-            print(f"训练损失: {train_loss:.6f}, 验证损失: {val_loss:.6f}")
+            print(f"Train Loss: {train_loss:.6f}, Val Loss: {val_loss:.6f}")
             
-            # 保存检查点
+            # 🆕 判断是否为最佳模型
             is_best = val_loss < self.best_val_loss
             if is_best:
                 self.best_val_loss = val_loss
+                print(f"🏆 New best validation loss: {val_loss:.6f}")
             
-            # 定期保存
-            if (epoch + 1) % self.config.get('save_interval', 10) == 0 or is_best:
-                self.save_enhancer_weights(epoch, is_best)
-            
+            # 🆕 保存检查点逻辑：定期保存或最佳模型
+            if is_best:
+                checkpoint_type = "best"
+                self.save_enhancer_weights(epoch, is_best=is_best)
+                print(f"💾 Checkpoint saved ({checkpoint_type})")
+
+            if (epoch + 1) % self.config.get('save_interval', 10) == 0:
+                checkpoint_type = "regular"
+                self.save_enhancer_weights(epoch, is_best=is_best,checkpoint_type=checkpoint_type)
+                print(f"💾 Checkpoint saved ({checkpoint_type})")
+
             # 学习率调度
             if hasattr(self, 'scheduler'):
                 self.scheduler.step()
         
+        # 🆕 只在训练结束时保存一次损失曲线
+        final_save_path = os.path.join(self.config['save_dir'], 'final_loss_curve.png')
+        plot_simple_loss_curves(self.train_losses, self.val_losses, final_save_path)
+        
         # 训练完成
         total_time = time.time() - start_time
-        print(f"\n🎉 训练完成! 总时间: {datetime.timedelta(seconds=int(total_time))}")
-        print(f"🏆 最佳验证损失: {self.best_val_loss:.6f}")
+        print(f"\n🎉 Training completed! Total time: {datetime.timedelta(seconds=int(total_time))}")
+        print(f"🏆 Best validation loss: {self.best_val_loss:.6f}")
         
-        # 保存最终模型
-        self.save_enhancer_weights(self.config['epochs'] - 1)
-        print("💾 最终模型已保存")
+        # 保存最终模型（不标记为最佳）
+        self.save_enhancer_weights(self.config['epochs'] - 1, is_best=False)
+        print("💾 Final model saved")

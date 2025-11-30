@@ -111,16 +111,22 @@ class EnhancerWeightLoader:
         
         results['enhancer'] = self._load_to_module(model.enhancer, enhancer_state, "增强头")
         
-        # 加载适配器
+        # 加载适配器 - 修复属性名
         if 'adapter' in checkpoint:
             adapter_state = checkpoint['adapter']
         else:
             adapter_state = checkpoint['adapter_state_dict']
         
-        results['adapter'] = self._load_to_module(model.adapter, adapter_state, "适配器")
+        # 🎯 修复：使用 feature_adapter 而不是 adapter
+        if hasattr(model, 'feature_adapter'):
+            results['feature_adapter'] = self._load_to_module(
+                model.feature_adapter, adapter_state, "特征融合适配器"
+            )
+        else:
+            print("⚠️  模型中没有找到 feature_adapter 属性")
         
         return results
-    
+
     def _load_full_model(self, model: nn.Module, checkpoint: Dict) -> Dict[str, int]:
         """加载完整模型权重（编码器+适配器+增强头）"""
         if self.verbose:
@@ -134,17 +140,24 @@ class EnhancerWeightLoader:
                 model.backbone, checkpoint['encoder_state_dict'], "编码器"
             )
         
-        # 加载适配器
-        results['adapter'] = self._load_to_module(
-            model.adapter, checkpoint['adapter_state_dict'], "适配器"
-        )
+        # 加载适配器 - 修复属性名
+        if hasattr(model, 'feature_adapter'):
+            results['feature_adapter'] = self._load_to_module(
+                model.feature_adapter, checkpoint['adapter_state_dict'], "特征融合适配器"
+            )
+        else:
+            print("⚠️  模型中没有找到 feature_adapter 属性")
         
         # 加载增强头
-        results['enhancer'] = self._load_to_module(
-            model.enhancer, checkpoint['enhancer_state_dict'], "增强头"
-        )
+        if hasattr(model, 'enhancer'):
+            results['enhancer'] = self._load_to_module(
+                model.enhancer, checkpoint['enhancer_state_dict'], "增强头"
+            )
+        else:
+            print("⚠️  模型中没有找到 enhancer 属性")
         
         return results
+    
     
     def _load_to_module(self, 
                        module: nn.Module, 
@@ -196,17 +209,17 @@ class FasterRCNNWeightLoader:
     """
     
     def _load_pretrained_weights(self):
-        """加载预训练权重"""
+        """加载FasterRCNN预训练权重"""
         try:
             # 使用更新的torchvision API
             weights = torchvision.models.detection.FasterRCNN_ResNet50_FPN_Weights.DEFAULT
             pretrained_model = torchvision.models.detection.fasterrcnn_resnet50_fpn(weights=weights)
             
-            print("开始加载预训练权重...")
+            print("开始加载FastRCNN预训练权重...")
             
             # 调用修复后的权重加载方法
             self._load_compatible_weights(pretrained_model)
-            print("🎉 预训练权重加载成功！")
+            print("🎉 FasterRCNN预训练权重加载成功！")
             
         except Exception as e:
             print(f"❌ 加载预训练权重失败: {e}")

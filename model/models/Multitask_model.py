@@ -93,6 +93,7 @@ class CollaborativeMultiTaskModel(nn.Module,FasterRCNNWeightLoader):
         # 4) 预训练加载 - 🆕 使用新的权重加载器
         if Enhancer_pretrained_path:
             self._load_pretrained_enhancer_v2(Enhancer_pretrained_path)
+            print(f"✅ 增强器预训练权重已加载: {Enhancer_pretrained_path}")
 
         # 确保参数可训练
         for module in [self.detector_adapter, self.detector_head, self.feature_adapter, self.enhancer]:
@@ -239,12 +240,12 @@ class CollaborativeMultiTaskModel(nn.Module,FasterRCNNWeightLoader):
         return params
 
 
-def create_multitask_model(cfg=None, training_mode="simulate_pretrain", pretrained_path=None):
+def create_multitask_model(cfg=None,Enhancer_pretrained_path=None):
     """创建多任务模型工厂函数"""
     try:
         model = CollaborativeMultiTaskModel(
             cfg=cfg, 
-            pretrained_path=pretrained_path
+            Enhancer_pretrained_path=Enhancer_pretrained_path
         )
         return model
     except Exception as e:
