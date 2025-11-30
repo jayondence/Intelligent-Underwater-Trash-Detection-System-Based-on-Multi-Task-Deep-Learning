@@ -1,48 +1,35 @@
+# configs/detection_baseline.yaml
 experiment:
   name: "baseline_resnet50_faster_rcnn"
   description: "纯检测基线:ResNet50 + FPN + FasterRCNN (无增强头)"
+  version: "v1.0"
 
 data:
-  train_img_root: "./dataset/instance_version/train" 
-  val_img_root:   "./dataset/instance_version/val"
-  train_json: "./dataset/instance_version/instances_train_final.json"
-  val_json: "./dataset/instance_version/instances_val_trash_only.json"
+  # 这些配置会被 load_existing_data_config() 自动读取
+  # 不再需要手动指定路径，复用多任务数据集的配置
   
-  input_size: [640, 640]
-  num_workers: 0
-  
-  classes:
-    - animal_crab 
-    - animal_eel
-    - animal_etc  
-    - animal_fish
-    - animal_shells
-    - animal_starfish
-    - plant
-    - rov
-    - trash_bag
-    - trash_bottle
-    - trash_can
-    - trash_branch
-    - trash_clothing
-    - trash_container
-    - trash_cup
-    - trash_net
-    - trash_pipe
-    - trash_rope
-    - trash_snack_wrapper
-    - trash_tarp
-    - trash_unknown_instance
-    - trash_wreckage
-
 model:
   num_classes: 23     # 22类物体 + 1类背景
   pretrained: true    # 使用 ImageNet 预训练的 ResNet50
 
 training:
-  epochs: 1
-  lr: 0.01         
+  epochs: 2
+  lr: 0.01
+  batch_size: 8
   device: "cuda"
   save_dir: "checkpoints/baseline_detection"
-  log_interval: 20
-  batch_size: 8
+  log_interval: 100
+  
+  optimizer:
+    type: "SGD"
+    lr: 0.01
+    momentum: 0.9
+    weight_decay: 0.0005
+  
+  scheduler:
+    type: "StepLR"
+    step_size: 20
+    gamma: 0.1
+
+logging:
+  checkpoint_interval: 5

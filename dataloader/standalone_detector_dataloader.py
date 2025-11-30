@@ -1,76 +1,139 @@
-import os
-import cv2
-import numpy as np
+# dataloader/standalone_detector_dataloader.py
 import torch
-from torch.utils.data import Dataset, DataLoader
-from typing import List, Tuple, Optional
+from torch.utils.data import DataLoader
+from dataloader.TrashCan_dataloader import MultiTaskDataset
+from utils.load_dataset import load_existing_data_config
 
-def _resize_image(img: np.ndarray, size: Tuple[int, int]) -> np.ndarray:
-    return cv2.resize(img, (size[1], size[0]))
-
-def _normalize(img: np.ndarray) -> np.ndarray:
-    img = img.astype(np.float32) / 255.0
-    img = img.transpose(2, 0, 1)
-    return img
-
-class DetectionDataset(Dataset):
-    def __init__(self, annotations: List[dict], img_root: str = '',
-                 input_size: Tuple[int, int] = (640, 640), classes: Optional[List[str]] = None,
-                 aug: bool = True):
-        self.input_size = input_size
-        self.classes = classes or ['plastic', 'metal', 'other'] 
-        self.aug = aug
-        self.img_root = img_root
-        self.annotations = [ann for ann in annotations if 'image_path' in ann]
-
-    def __len__(self) -> int:
-        return len(self.annotations)
-
-    def _load_image(self, img_path: str) -> np.ndarray:
-        full_path = img_path if os.path.isabs(img_path) else os.path.join(self.img_root, img_path)
-        if not os.path.exists(full_path): raise FileNotFoundError(f"找不到图片: {full_path}")
-        return cv2.cvtColor(cv2.imread(full_path), cv2.COLOR_BGR2RGB)
-
+class DetectionOnlyDataset(MultiTaskDataset):
+    """
+    纯检测数据集 - 继承自多任务数据集，但只返回检测相关的数据
+    复用多任务数据集的全部预处理逻辑
+    """
     def __getitem__(self, idx: int):
-        item = self.annotations[idx]
-        img = self._load_image(item['image_path'])
-        h, w = img.shape[:2]
+        # 调用父类的getitem获取完整数据
+        img_tensor, detection, _ = super().__getitem__(idx)
         
-        img = _resize_image(img, self.input_size)
-        scale_x, scale_y = self.input_size[1] / w, self.input_size[0] / h
-        
-        boxes, labels = [], []
-        for ann in item['annotations']:
-            if ann['format'] == 'coco':
-                x, y, wb, hb = ann['bbox']
-                x1, y1, x2, y2 = x*scale_x, y*scale_y, (x+wb)*scale_x, (y+hb)*scale_y
-                
-                try: label = self.classes.index(ann['category']) + 1
-                except: label = len(self.classes)
-                
-                if x2>x1 and y2>y1:
-                    boxes.append([x1, y1, x2, y2])
-                    labels.append(label)
-        
-        target = {}
-        target['boxes'] = torch.tensor(boxes, dtype=torch.float32) if boxes else torch.zeros((0,4), dtype=torch.float32)
-        target['labels'] = torch.tensor(labels, dtype=torch.int64) if labels else torch.zeros((0,), dtype=torch.int64)
-        
-        return torch.from_numpy(_normalize(img)), target
+        # 只返回图像和检测目标
+        return img_tensor, detection
 
-# 以前返回的是 tuple(zip(*batch)) -> (img_tuple, target_tuple)
-# 现在修改为堆叠图片，返回 (img_tensor, target_list)
 def detection_collate(batch):
+    """纯检测任务的批次整理函数"""
     imgs = [item[0] for item in batch]
     targets = [item[1] for item in batch]
     
     # 将图片列表堆叠成一个大 Tensor [Batch, 3, H, W]
-    # 这样 utils/evaluation.py 里的 img.to(device) 就不会报错了
     imgs_tensor = torch.stack(imgs, dim=0)
     
     return imgs_tensor, targets
 
-def create_detection_dataloader(annotations, img_root, batch_size=4, num_workers=4, shuffle=True):
-    dataset = DetectionDataset(annotations, img_root)
-    return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, 
-                      num_workers=num_workers, collate_fn=detection_collate)
+def create_detection_dataloader(annotations=None, img_root=None, batch_size=4, 
+                               num_workers=4, shuffle=True, training_config=None):
+    """
+    创建纯检测数据加载器 - 复用多任务数据集的配置逻辑
+    
+    Args:
+        annotations: 注解列表（可选，如为None则自动加载）
+        img_root: 图像根目录（可选）
+        batch_size: 批次大小
+        num_workers: 工作进程数
+        shuffle: 是否打乱
+        training_config: 训练配置（可选）
+    """
+    
+    # 如果没有提供注解，则自动加载数据配置
+    if annotations is None:
+        data_info = load_existing_data_config()
+        annotations = data_info['train_annotations'] if shuffle else data_info['val_annotations']
+        img_root = data_info['train_root'] if shuffle else data_info['val_root']
+        input_size = data_info['input_size']
+        classes = data_info['classes']
+        aug_enabled = data_info['aug_enabled'] and shuffle  # 验证集不增强
+    else:
+        # 如果提供了注解，使用默认配置
+        input_size = (640, 640)
+        classes = None
+        aug_enabled = shuffle
+    
+    # 创建数据集
+    dataset = DetectionOnlyDataset(
+        annotations=annotations,
+        img_root=img_root,
+        input_size=input_size,
+        classes=classes,
+        aug=aug_enabled,
+        enh_mode='hist_eq'  # 虽然不用，但需要传递
+    )
+    
+    # 创建数据加载器
+    return DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        num_workers=num_workers,
+        pin_memory=True,
+        persistent_workers=(num_workers > 0),
+        collate_fn=detection_collate,
+        drop_last=False
+    )
+
+def create_detection_dataloaders(training_config=None):
+    """
+    创建训练和验证数据加载器 - 完全复用多任务数据集的逻辑
+    
+    Args:
+        training_config: 训练配置
+        
+    Returns:
+        train_loader, val_loader, train_dataset, val_dataset
+    """
+    # 加载数据配置
+    data_info = load_existing_data_config()
+    
+    # 训练集
+    train_dataset = DetectionOnlyDataset(
+        annotations=data_info['train_annotations'],
+        img_root=data_info['train_root'],
+        input_size=data_info['input_size'],
+        classes=data_info['classes'],
+        aug=data_info['aug_enabled'],
+        enh_mode=data_info['enh_mode']
+    )
+    
+    # 验证集
+    val_dataset = DetectionOnlyDataset(
+        annotations=data_info['val_annotations'],
+        img_root=data_info['val_root'],
+        input_size=data_info['input_size'],
+        classes=data_info['classes'],
+        aug=False,  # 验证集不增强
+        enh_mode=data_info['enh_mode']
+    )
+    
+    # 批次大小
+    batch_size = training_config.get('batch_size', 4) if training_config else 4
+    num_workers = data_info.get('num_workers', 4)
+    
+    # 数据加载器
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=num_workers,
+        pin_memory=True,
+        persistent_workers=(num_workers > 0),
+        collate_fn=detection_collate,
+        drop_last=False
+    )
+    
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        persistent_workers=(num_workers > 0),
+        collate_fn=detection_collate,
+        drop_last=False
+    )
+    
+    return train_loader, val_loader, train_dataset, val_dataset
