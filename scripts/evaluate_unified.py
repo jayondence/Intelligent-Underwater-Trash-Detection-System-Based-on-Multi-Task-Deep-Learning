@@ -8,13 +8,13 @@ import logging
 
 # 使用绝对导入
 from configs import get_config
-from utils.logging import setup_logging, get_logger
-from utils.evaluation import evaluate_detection, evaluate_enhancement, generate_comprehensive_report
+from utils1.logging import setup_logging, get_logger
+from utils1.evaluation import evaluate_detection, evaluate_enhancement, generate_comprehensive_report
 from data.multitask_dataset import MultiTaskDataset, multitask_collate
 from models.multitask_model import MultiTaskModel
 from pathlib import Path
 import yaml
-from utils.load_dataset import load_existing_data_config
+from utils1.load_dataset import load_existing_data_config
 
 def main():
     parser = argparse.ArgumentParser(description='统一评估脚本 - 检测和增强评估')
@@ -39,7 +39,7 @@ def main():
         experiment_name = args.eval_name  # 如果用户指定了名称，就使用它
     
     # 🎯 创建评估实验目录
-    from utils.experiment import ExperimentManager
+    from utils1.experiment import ExperimentManager
     exp_manager = ExperimentManager()
     
     # 创建评估配置
@@ -132,7 +132,7 @@ def main():
         # 检测评估 - 🆕 传递类别名称
         if args.eval_mode in ['detection', 'both']:
             logger.info("开始检测评估...")
-            from utils.evaluation import DetectionEvaluator  # 🆕 直接导入类
+            from utils1.evaluation import DetectionEvaluator  # 🆕 直接导入类
             
             # 🆕 创建评估器时传入类别名称
             det_evaluator = DetectionEvaluator(eval_config, class_names=class_names)

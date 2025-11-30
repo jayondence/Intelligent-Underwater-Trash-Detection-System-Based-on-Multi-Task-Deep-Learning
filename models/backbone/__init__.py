@@ -1,3 +1,3 @@
-from .shared_encoder import SharedEncoder
+from .shared_encoder import YoloV7Backbone
 
-__all__ = ["SharedEncoder"]
+__all__ = ["YoloV7Backbone"]

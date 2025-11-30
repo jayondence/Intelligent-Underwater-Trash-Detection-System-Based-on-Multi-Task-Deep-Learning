@@ -167,24 +167,28 @@ class YoloV7Head(nn.Module):
       - 5: (x, y, w, h, obj)
       - C: 类别数
     """
-    def __init__(self, num_classes: int, num_anchors: int = 3):
+    def __init__(self, num_classes: int, num_anchors: int = 3, in_channels=(256,512,1024)):
         super().__init__()
         self.num_classes = num_classes
         self.num_anchors = num_anchors
         self.out_ch_p3 = num_anchors * (num_classes + 5)
-        self.out_ch_p4 = num_anchors * (num_classes + 5)
-        self.out_ch_p5 = num_anchors * (num_classes + 5)
+        self.out_ch_p4 = self.out_ch_p3
+        self.out_ch_p5 = self.out_ch_p3
 
-        # 每尺度一个 1x1 预测卷积（与YOLO家族一致）
-        self.pred_p3 = nn.Conv2d(256, self.out_ch_p3, kernel_size=1, stride=1, padding=0)
-        self.pred_p4 = nn.Conv2d(512, self.out_ch_p4, kernel_size=1, stride=1, padding=0)
-        self.pred_p5 = nn.Conv2d(1024, self.out_ch_p5, kernel_size=1, stride=1, padding=0)
+        ch_p3, ch_p4, ch_p5 = in_channels
+        self.pred_p3 = nn.Conv2d(ch_p3, self.out_ch_p3, kernel_size=1, stride=1, padding=0)
+        self.pred_p4 = nn.Conv2d(ch_p4, self.out_ch_p4, kernel_size=1, stride=1, padding=0)
+        self.pred_p5 = nn.Conv2d(ch_p5, self.out_ch_p5, kernel_size=1, stride=1, padding=0)
 
         # 可选：在此处注册 anchors（训练时用于loss计算，推理时做解码）
         # 例如：self.register_buffer('anchors', torch.tensor([...], dtype=torch.float32))
 
     def forward(self, feats: Dict[str, torch.Tensor]) -> List[torch.Tensor]:
         p3, p4, p5 = feats["p3"], feats["p4"], feats["p5"]
+        # print("DEBUG neck_head forward p3.shape", p3.shape)
+        # print("DEBUG neck_head forward p4.shape", p4.shape)
+        # print("DEBUG neck_head forward p5.shape", p5.shape)
+        assert p3.dim()==4, f"p3 must be 4D but got {p3.shape}"
         out_p3 = self.pred_p3(p3)
         out_p4 = self.pred_p4(p4)
         out_p5 = self.pred_p5(p5)

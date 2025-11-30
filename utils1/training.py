@@ -1,4 +1,4 @@
-from utils.logging import get_logger
+from utils1.logging import get_logger
 import torch
 import torch.nn as nn
 
@@ -74,6 +74,7 @@ def _collect_trainable_params(model: nn.Module, train_modules=None):
     params = list(root.parameters())
     logger.info(f"兜底收集到参数: {sum(p.numel() for p in params)}（注意：其中部分参数可能本不应训练）")
     return params
+
 def create_optimizer_improved(model, training_config):
     """
     创建优化器（改进版）

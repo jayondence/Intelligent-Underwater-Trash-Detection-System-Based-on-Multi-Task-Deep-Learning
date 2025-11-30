@@ -1,16 +1,23 @@
-import argparse
+import os, sys, traceback
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..')) # 根据文件位置调整到项目根
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 import logging
+from pathlib import Path
+
 
 from configs import get_config
-from utils.logging import setup_logging, get_logger
+from utils1.logging import setup_logging, get_logger
 from data.multitask_dataset import MultiTaskDataset, multitask_collate
 from engines.trainer import Trainer
 from losses.multitask_loss import MultiTaskLoss
-from utils.training import create_optimizer_improved, create_scheduler_improved
-from utils.load_dataset import load_existing_data_config
+from utils1.training import create_optimizer_improved, create_scheduler_improved
+from utils1.load_dataset import load_existing_data_config
+from collections import Counter
 
 def main():
     print("使用新的实验配置系统")
@@ -18,6 +25,7 @@ def main():
     # 兼容两种返回格式：优先取 'experiment'，否则直接用根
     full_config = configs.get('experiment', configs)
 
+    
     # 配置切片
     dataset_config = full_config.get('dataset', {})
     model_config = full_config.get('model', {})
@@ -26,7 +34,7 @@ def main():
     exp_meta = full_config.get('experiment', {})
 
     # 创建实验目录
-    from utils.experiment import ExperimentManager
+    from utils1.experiment import ExperimentManager
     exp_manager = ExperimentManager()
     exp_dir = exp_manager.create_experiment(
         config=full_config,
@@ -104,7 +112,7 @@ def main():
         if training_mode == 'load_pretrained' and pretrained_path:
             logger.info(f"增强器预训练权重路径: {pretrained_path}")
 
-        # 统一使用 create_multitask_model（与前面 model.py 对齐）
+        # 统一使用 create_multitask_model（与 model.py 对齐）
         from models.multitask_model.model import create_multitask_model
         model = create_multitask_model(
             cfg=full_config,
@@ -112,57 +120,26 @@ def main():
             pretrained_path=pretrained_path
         ).to(device)
 
-        for name in ['backbone', 'neck', 'det_head', 'enhancer']:
-            mod = getattr(model, name, None)
-            if isinstance(mod, nn.Module):
-                n = sum(p.numel() for p in mod.parameters() if p.requires_grad)
-                print(f"[DEBUG] Trainable params in {name}: {n}")
-
         # 损失函数
         criterion = MultiTaskLoss(cfg=full_config)
 
         # 解除包装并打印一些调试信息
-        from utils.training import unwrap_model
+        from utils1.training import unwrap_model
         print("[DEBUG] raw model type:", type(model))
         um = unwrap_model(model)
         print("[DEBUG] unwrapped model type:", type(um))
         print("[DEBUG] is nn.Module:", isinstance(um, nn.Module))
         print("[DEBUG] total params:", sum(p.numel() for p in um.parameters()))
         print("[DEBUG] trainable params:", sum(p.numel() for p in um.parameters() if p.requires_grad))
-        for k in ["backbone", "neck", "det_head", "enhancer"]:
+        for k in ["feature_provider", "det_head", "enhancer"]:
             v = getattr(um, k, None)
-            print(f"[DEBUG] has {k}?:", isinstance(v, nn.Module), "->", type(v))
+            n = sum(p.numel() for p in v.parameters()) if isinstance(v, nn.Module) else 0
+            n_tr = sum(p.numel() for p in v.parameters() if p.requires_grad) if isinstance(v, nn.Module) else 0
+            print(f"[DEBUG] has {k}?:", isinstance(v, nn.Module), "->", type(v), f" | params: {n} (trainable {n_tr})")
 
-        # 优化器与调度器 之前：迁移 YOLOv7 预训练权重并消费 summary
-        from utils.checkpoint import load_yolov7_pretrained, use_transfer_summary
-        from pathlib import Path
-
-        ckpt_path = 'weights/yolov7_state_dict.pt'
-        summary = load_yolov7_pretrained(
-            model=model,
-            ckpt_path=ckpt_path,
-            prefixes_try=('', 'backbone.', 'neck.'),  # 优先加载骨干网络和颈部
-            exclude_keywords=(),                      # 需要可加 ('anchor',) 等
-            device='cpu',                             # CPU 加载更稳，随后模型已在 device
-            verbose=True
-        )
-
-        # 消费 summary：打印、保存、得到冻结建议
-        freeze_backbone, coverage, summary_path = use_transfer_summary(
-            summary,
-            save_dir=str(Path(exp_dir) / 'checkpoints'),
-            tag='yolov7'
-        )
-
-        # 根据建议冻结或不冻结
-        if freeze_backbone and hasattr(model, 'backbone'):
-            for p in model.backbone.parameters():
-                p.requires_grad = False
-            logger.info("[transfer] backbone frozen for warm-up training.")
-        else:
-            logger.info("[transfer] backbone not frozen (coverage低或未找到backbone模块).")
-        if coverage < 0.2:
-            logger.warning("[transfer] 预训练覆盖率很低(<0.2)，建议检查结构/前缀映射，或编写自定义键名映射。")
+        # 说明：YOLOv7 预训练权重已由 Y7FeatureProvider 内部加载并（可选）冻结
+        freeze_flag = (full_config.get('model', {}).get('backbone', {}).get('freeze', True))
+        logger.info(f"[provider] Y7FeatureProvider freeze={freeze_flag}（可在 cfg.model.backbone.freeze 配置）")
 
         # 优化器与调度器
         optimizer = create_optimizer_improved(model, training_config)
@@ -183,7 +160,7 @@ def main():
         )
 
         # 检查点管理
-        from utils.checkpoint import CheckpointManager
+        from utils1.checkpoint import CheckpointManager
         checkpoint_interval = logging_config.get('checkpoint_interval', 5)
         checkpoint_manager = CheckpointManager(
             ckpt_dir,
@@ -231,6 +208,7 @@ def main():
                 logger.info(f"保存最佳模型: {best_path} (损失: {best_loss:.4f})")
 
             # 保存日志与检查点
+            from utils1.experiment import ExperimentManager  # 确保在保存时可用
             exp_manager.save_training_result(exp_dir, epoch, train_stats, val_stats)
             checkpoint_manager.save_checkpoint(
                 model, optimizer, epoch,
@@ -256,4 +234,12 @@ def main():
         raise
 
 if __name__ == "__main__":
+    try:
+        import utils1.logging as _ul
+        print("DEBUG_TOP import utils.logging OK ->", getattr(_ul, 'file', None))
+    except Exception as e:
+        print("DEBUG_TOP import utils.logging FAILED:", e)
+        traceback.print_exc()
+    print("DEBUG train_improved top | __name__=", __name__, "cwd=", os.getcwd())
+    print("DEBUG sys.path[0:5]=", sys.path[:5])
     main()

@@ -8,7 +8,7 @@ experiment:
 
 # 🎯 训练模式配置
 training_mode: "simulate_pretrain"  # simulate_pretrain | load_pretrained
-pretrained_enhancer_path: ""  # 预训练权重路径，仅在load_pretrained模式下使用
+pretrained_enhancer_path: "weights/yolov7.pt"  # 预训练权重路径，仅在load_pretrained模式下使用
 
 dataset:
   name: "trashcan_dataset"

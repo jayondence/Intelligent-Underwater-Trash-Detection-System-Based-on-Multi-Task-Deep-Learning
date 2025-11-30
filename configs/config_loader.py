@@ -9,7 +9,7 @@ def load_all_configs(experiment_config_path: str = None, create_exp_dir: bool = 
     加载完整配置系统 - 独立版本
     """
     # 延迟导入以避免循环依赖
-    from utils.config import ConfigManager
+    from utils1.config import ConfigManager
     
     manager = ConfigManager()
     
