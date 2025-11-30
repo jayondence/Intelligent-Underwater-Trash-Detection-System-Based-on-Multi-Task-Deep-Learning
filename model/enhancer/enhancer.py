@@ -40,17 +40,25 @@ class ResBlock(nn.Module):
 
 
 class PSUpsample(nn.Module):
-    """PixelShuffle上采样块"""
+    """
+    [新版] 上采样模块：双线性插值 + 卷积
+    作用：彻底消除棋盘格网格伪影
+    """
     def __init__(self, in_ch, out_ch, scale=2):
         super().__init__()
-        self.conv = nn.Conv2d(in_ch, out_ch * (scale ** 2), kernel_size=3, stride=1, padding=1, bias=True)
-        self.ps = nn.PixelShuffle(scale)
+        self.scale = scale
+        # 这里的卷积不再负责变大，只负责精修特征
+        self.conv = nn.Conv2d(in_ch, out_ch, kernel_size=3, stride=1, padding=1)
         self.bn = nn.BatchNorm2d(out_ch)
         self.act = nn.ReLU(inplace=True)
 
     def forward(self, x):
+        # 1. 先用数学方法拉大 (Bilinear Interpolation)
+        # align_corners=False 是消除伪影的关键参数
+        x = F.interpolate(x, scale_factor=self.scale, mode='bilinear', align_corners=False)
+        
+        # 2. 再用卷积层提取特征
         x = self.conv(x)
-        x = self.ps(x)
         x = self.bn(x)
         x = self.act(x)
         return x

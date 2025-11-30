@@ -8,6 +8,26 @@ from tqdm import tqdm
 import torch.nn.functional as F
 import torchvision
 
+#新增边缘损失
+def edge_loss(pred, target):
+    """计算边缘损失 (基于 Sobel 算子)"""
+    device = pred.device
+    # 定义 Sobel 核
+    kernel_x = torch.tensor([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=torch.float32).unsqueeze(0).unsqueeze(0).to(device)
+    kernel_y = torch.tensor([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], dtype=torch.float32).unsqueeze(0).unsqueeze(0).to(device)
+    
+    # 扩展到 3 通道 (适配 RGB 图像)
+    kernel_x = kernel_x.repeat(3, 1, 1, 1)
+    kernel_y = kernel_y.repeat(3, 1, 1, 1)
+    
+    # 计算梯度 (padding=1 保持尺寸不变)
+    pred_gx = F.conv2d(pred, kernel_x, padding=1, groups=3)
+    pred_gy = F.conv2d(pred, kernel_y, padding=1, groups=3)
+    target_gx = F.conv2d(target, kernel_x, padding=1, groups=3)
+    target_gy = F.conv2d(target, kernel_y, padding=1, groups=3)
+    
+    # 计算梯度的 L1 损失
+    return F.l1_loss(pred_gx, target_gx) + F.l1_loss(pred_gy, target_gy)
 class EnhancerTrainer:
     """增强头训练器 - 适配YAML配置版本"""
     
@@ -97,11 +117,19 @@ class EnhancerTrainer:
                     pred_features = self.vgg(self._normalize(pred))
                     perceptual_loss = F.l1_loss(pred_features, target_features)
                 
-                # 总损失
-                total_loss = l1_loss + self.config.get('perceptual_weight', 0.1) * perceptual_loss
                 
-                return total_loss, {'l1_loss': l1_loss, 'perceptual_loss': perceptual_loss}
-            
+                #3.边缘损失
+                e_loss = edge_loss(pred, target)
+                # 总损失计算
+                # 权重建议: L1(1.0) + Perceptual(权重在yaml配) + Edge(0.5)
+                p_weight = self.config.get('perceptual_weight', 0.1)
+                total_loss = l1_loss + p_weight * perceptual_loss + 0.5 * e_loss
+                
+                return total_loss, {
+                    'l1_loss': l1_loss, 
+                    'perceptual_loss': perceptual_loss,
+                    'edge_loss': e_loss
+                }
             def _normalize(self, x):
                 # VGG网络需要的标准化
                 mean = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1).to(x.device)

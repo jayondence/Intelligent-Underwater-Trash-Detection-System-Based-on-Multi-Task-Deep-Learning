@@ -40,8 +40,13 @@ class FeatureFusionAdapter(nn.Module):
         self.fusion_method = fusion_method
         
         # 浅层特征投影 (c1: 256通道 → 64通道)
+        #此处将c1修改为96通道
         # 保留部分细节信息，减少参数量的同时保持重建能力
-        self.c1_proj = nn.Conv2d(256, 64, kernel_size=1, bias=False)
+        #在c1层增加BatchNorm和ReLU
+        self.c1_proj = nn.Sequential(nn.Conv2d(256, 96, kernel_size=1, bias=False),
+                       nn.BatchNorm2d(96), # 建议加上BN，训练更稳
+                       nn.ReLU(inplace=True)
+        )
         
         # 深层特征投影 (c4: 2048通道 → 目标通道)
         # 分步压缩：2048 → 512 → (out_channels-64)
@@ -49,7 +54,7 @@ class FeatureFusionAdapter(nn.Module):
             nn.Conv2d(2048, 512, kernel_size=1, bias=False),      # 第一步压缩
             nn.BatchNorm2d(512),
             nn.ReLU(inplace=True),
-            nn.Conv2d(512, out_channels - 64, kernel_size=1, bias=False)  # 第二步压缩
+            nn.Conv2d(512, out_channels - 96, kernel_size=1, bias=False)  # 第二步压缩
         )
         
         # 融合后处理卷积
