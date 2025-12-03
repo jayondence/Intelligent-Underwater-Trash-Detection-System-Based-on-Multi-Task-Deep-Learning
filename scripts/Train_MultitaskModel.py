@@ -188,7 +188,7 @@ def main():
         logger.info(f"训练曲线已保存: {vis_dir / 'training_curves.png'}")
 
     except Exception as e:
-        logger = get_logger('train_improved')
+        logger = get_logger('Train_Multitask')
         logger.error(f"训练过程中出现错误: {e}")
         raise
 

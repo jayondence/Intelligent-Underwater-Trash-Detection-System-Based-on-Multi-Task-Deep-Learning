@@ -23,7 +23,7 @@ class Trainer:
         self.history = {
             'train_total_loss': [], 'train_det_loss': [], 'train_enh_loss': [], 
             'train_enh_pixel_loss': [], 'train_enh_perceptual_loss': [], 'train_consistency_loss': [],
-            'train_det_objectness': [], 'train_det_rpn_box_reg': [],
+            'train_det_classifier': [],'train_det_box_reg':[], 'train_det_objectness': [], 'train_det_rpn_box_reg': [],
             'val_total_loss': [], 'val_det_loss': [], 'val_enh_loss': [],
             'val_enh_pixel_loss': [], 'val_enh_perceptual_loss': [], 'val_consistency_loss': [],
             'val_det_classifier': [], 'val_det_box_reg': [], 'val_det_objectness': [], 'val_det_rpn_box_reg': [],
@@ -143,11 +143,17 @@ class Trainer:
                     avg_pixel = running_losses['enh_pixel'] / num_batches
                     log_msg += f" | Pixel: {avg_pixel:.4f} | Perc: {avg_perceptual:.4f}"
                 
-                # 显示FasterRCNN详细损失
+                # RPN相关损失
+                if running_losses['det_objectness'] > 0:
+                    avg_obj = running_losses['det_objectness'] / num_batches
+                    avg_rpn_box = running_losses['det_rpn_box_reg'] / num_batches
+                    log_msg += f" | Obj: {avg_obj:.4f} | RPN-Box: {avg_rpn_box:.4f}"
+
+                # ROI Head相关损失  
                 if running_losses['det_classifier'] > 0:
                     avg_cls = running_losses['det_classifier'] / num_batches
-                    avg_box = running_losses['det_box_reg'] / num_batches
-                    log_msg += f" | Cls: {avg_cls:.4f} | Box: {avg_box:.4f}"
+                    avg_roi_box = running_losses['det_box_reg'] / num_batches
+                    log_msg += f" | Cls: {avg_cls:.4f} | ROI-Box: {avg_roi_box:.4f}"
                 
                 print(log_msg)
 
@@ -160,6 +166,8 @@ class Trainer:
             'enh_pixel_loss': running_losses['enh_pixel'] / num_batches,
             'enh_perceptual_loss': running_losses['enh_perceptual'] / num_batches,
             'consistency_loss': running_losses['consistency'] / num_batches,
+            'det_classifier': running_losses['det_classifier'] / num_batches,
+            'det_box_reg': running_losses['det_box_reg'] / num_batches,
             'det_objectness': running_losses['det_objectness'] / num_batches,
             'det_rpn_box_reg': running_losses['det_rpn_box_reg'] / num_batches,
             'learning_rate': self.optimizer.param_groups[0]['lr']
@@ -175,7 +183,9 @@ class Trainer:
             'epoch_enh_pixel_loss': round(float(epoch_metrics['enh_pixel_loss']), 6),
             'epoch_enh_perceptual_loss': round(float(epoch_metrics['enh_perceptual_loss']), 6),
             'epoch_consistency_loss': round(float(epoch_metrics['consistency_loss']), 6),
-            'det_objectnessr': round(float(epoch_metrics['det_objectness']), 6),
+            'det_classifier': round(float(epoch_metrics['det_classifier']), 6),
+            'det_box_reg': round(float(epoch_metrics['det_box_reg']), 6),
+            'det_objectness': round(float(epoch_metrics['det_objectness']), 6),
             'det_rpn_box_reg': round(float(epoch_metrics['det_rpn_box_reg']), 6),
             'learning_rate': round(float(epoch_metrics['learning_rate']), 8)
         }
@@ -187,6 +197,7 @@ class Trainer:
         running_losses = {
             'total': 0.0, 'det': 0.0, 'enh': 0.0, 
             'enh_pixel': 0.0, 'enh_perceptual': 0.0, 'consistency': 0.0,
+            'det_classifier':0.0, 'det_box_reg':0.0,
             'det_objectness': 0.0, 'det_rpn_box_reg': 0.0
         }
 
@@ -215,6 +226,8 @@ class Trainer:
                 running_losses['enh_pixel'] += loss_dict.get('enhancement_pixel', 0.0)
                 running_losses['enh_perceptual'] += loss_dict.get('enhancement_perceptual', 0.0)
                 running_losses['consistency'] += loss_dict['consistency']
+                running_losses['det_classifier'] += loss_dict.get('detection_classifier', 0.0)
+                running_losses['det_box_reg'] += loss_dict.get('detection_box_reg', 0.0)
                 running_losses['det_objectness'] += loss_dict.get('detection_objectness', 0.0)
                 running_losses['det_rpn_box_reg'] += loss_dict.get('detection_rpn_box_reg', 0.0)
 
@@ -227,6 +240,8 @@ class Trainer:
             'enh_pixel_loss': running_losses['enh_pixel'] / num_batches,
             'enh_perceptual_loss': running_losses['enh_perceptual'] / num_batches,
             'consistency_loss': running_losses['consistency'] / num_batches,
+            'det_classifier': running_losses['det_classifier'] / num_batches,
+            'det_box_reg': running_losses['det_box_reg'] / num_batches,
             'det_objectness': running_losses['det_objectness'] / num_batches,
             'det_rpn_box_reg': running_losses['det_rpn_box_reg'] / num_batches
         }
@@ -240,6 +255,8 @@ class Trainer:
             'val_enh_pixel_loss': round(float(val_metrics['enh_pixel_loss']), 6),
             'val_enh_perceptual_loss': round(float(val_metrics['enh_perceptual_loss']), 6),
             'val_consistency_loss': round(float(val_metrics['consistency_loss']), 6),
+            'det_classifier': round(float(val_metrics['det_classifier']), 6),
+            'det_box_reg': round(float(val_metrics['det_box_reg']), 6),
             'val_det_objectness': round(float(val_metrics['det_objectness']), 6),
             'val_det_rpn_box_reg': round(float(val_metrics['det_rpn_box_reg']), 6)
         }
@@ -256,6 +273,8 @@ class Trainer:
         self.history[f'{prefix}_consistency_loss'].append(metrics['consistency_loss'])
         
         # FasterRCNN组件损失
+        self.history[f'{prefix}_det_classifier'].append(metrics.get('det_classifier', 0.0))
+        self.history[f'{prefix}_det_box_reg'].append(metrics.get('det_box_reg', 0.0)) 
         self.history[f'{prefix}_det_objectness'].append(metrics.get('det_objectness', 0.0))
         self.history[f'{prefix}_det_rpn_box_reg'].append(metrics.get('det_rpn_box_reg', 0.0))
         
@@ -295,16 +314,38 @@ class Trainer:
         plt.xlabel('Epoch'); plt.ylabel('Enhancement Loss'); plt.title('Enhancement Loss Curve')
         plt.legend(); plt.grid(True, alpha=0.3)
         
-        # 子图4: 检测损失分解
+        # 子图4: 检测损失分解 - 修复版本
         plt.subplot(2, 3, 4)
+
+        # 绘制训练集检测损失组件
+        # 1. RPN相关损失
         if any(loss > 0 for loss in self.history['train_det_objectness']):
-            plt.plot(epochs, self.history['train_det_objectness'], 'red', label='Train Cls', linewidth=2)
-            plt.plot(epochs, self.history['train_det_rpn_box_reg'], 'blue', label='Train Box', linewidth=2)
-            if self.history['val_det_classifier']:
-                plt.plot(epochs, self.history['val_det_objectness'], 'pink', label='Val Cls', linewidth=1, linestyle='--')
-                plt.plot(epochs, self.history['val_det_rpn_box_reg'], 'cyan', label='Val Box', linewidth=1, linestyle='--')
-        plt.xlabel('Epoch'); plt.ylabel('Detection Components'); plt.title('Detection Loss Components')
-        plt.legend(); plt.grid(True, alpha=0.3)
+            plt.plot(epochs, self.history['train_det_objectness'], 'red', label='Train Obj (RPN)', linewidth=2, linestyle='-')
+            plt.plot(epochs, self.history['train_det_rpn_box_reg'], 'blue', label='Train RPN Box', linewidth=2, linestyle='-')
+
+        # 2. ROI Head相关损失 - 需要检查这些键是否存在
+        if 'train_det_classifier' in self.history and any(loss > 0 for loss in self.history['train_det_classifier']):
+            plt.plot(epochs, self.history['train_det_classifier'], 'green', label='Train Cls (ROI)', linewidth=2, linestyle='-')
+            plt.plot(epochs, self.history['train_det_box_reg'], 'purple', label='Train ROI Box', linewidth=2, linestyle='-')
+
+        # 绘制验证集检测损失组件
+        # 3. 验证集RPN相关损失
+        if self.history.get('val_det_objectness') and any(loss > 0 for loss in self.history['val_det_objectness']):
+            plt.plot(epochs, self.history['val_det_objectness'], 'pink', label='Val Obj (RPN)', linewidth=1, linestyle='--')
+        if self.history.get('val_det_rpn_box_reg') and any(loss > 0 for loss in self.history['val_det_rpn_box_reg']):
+            plt.plot(epochs, self.history['val_det_rpn_box_reg'], 'cyan', label='Val RPN Box', linewidth=1, linestyle='--')
+
+        # 4. 验证集ROI Head相关损失
+        if self.history.get('val_det_classifier') and any(loss > 0 for loss in self.history['val_det_classifier']):
+            plt.plot(epochs, self.history['val_det_classifier'], 'lightgreen', label='Val Cls (ROI)', linewidth=1, linestyle='--')
+        if self.history.get('val_det_box_reg') and any(loss > 0 for loss in self.history['val_det_box_reg']):
+            plt.plot(epochs, self.history['val_det_box_reg'], 'violet', label='Val ROI Box', linewidth=1, linestyle='--')
+
+        plt.xlabel('Epoch')
+        plt.ylabel('Detection Components')
+        plt.title('Detection Loss Components (RPN + ROI Head)')
+        plt.legend(fontsize=8, loc='upper right')
+        plt.grid(True, alpha=0.3)
         
         # 子图5: 增强损失分解
         plt.subplot(2, 3, 5)

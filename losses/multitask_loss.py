@@ -185,6 +185,12 @@ class FasterRCNNDetectionLoss(nn.Module):
                 total_loss += loss
                 detailed_losses[key] = loss.item()
         
+        # 🔑 确保所有必要的损失键都存在
+        required_keys = ['loss_objectness', 'loss_rpn_box_reg', 'loss_classifier', 'loss_box_reg']
+        for key in required_keys:
+            if key not in detailed_losses:
+                detailed_losses[key] = loss_dict.get(key, torch.tensor(0.0)).item()
+        
         # 确保返回张量
         if not isinstance(total_loss, torch.Tensor):
             total_loss = torch.tensor(total_loss)
@@ -194,9 +200,11 @@ class FasterRCNNDetectionLoss(nn.Module):
             print("未找到FasterRCNN损失，返回0")
             detailed_losses = {
                 'loss_objectness': 0.0,
-                'loss_rpn_box_reg': 0.0
+                'loss_rpn_box_reg': 0.0,
+                'loss_classifier': 0.0,  # 🔑 添加缺失的键
+                'loss_box_reg': 0.0      # 🔑 添加缺失的键
             }
-        #print(detailed_losses)
+        
         return total_loss, detailed_losses
 
     def _handle_inference_mode(self) -> Tuple[torch.Tensor, Dict]:
@@ -367,6 +375,8 @@ class JointMultiTaskLoss(nn.Module):
         loss_dict = {
             'total': total_loss.item(),
             'detection': det_loss.item(),
+            'detection_classifier': det_logs.get('loss_classifier', 0.0),
+            'detection_box_reg': det_logs.get('loss_box_reg', 0.0),
             'detection_objectness': det_logs.get('loss_objectness', 0.0),
             'detection_rpn_box_reg': det_logs.get('loss_rpn_box_reg', 0.0),
             'enhancement': enh_logs.get('total_enhancement', enh_loss.item()),

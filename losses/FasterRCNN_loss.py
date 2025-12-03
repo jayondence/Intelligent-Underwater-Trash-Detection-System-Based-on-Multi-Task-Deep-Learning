@@ -50,7 +50,7 @@ class FasterRCNNDetectionLoss(nn.Module):
         # 情况3: 真正的推理模式或缺失损失
         else:
             return self._handle_inference_mode()
-
+        
     def _process_training_losses(self, loss_dict: Dict) -> Tuple[torch.Tensor, Dict]:
         """处理训练时的损失字典"""
         total_loss = 0.0
@@ -61,6 +61,12 @@ class FasterRCNNDetectionLoss(nn.Module):
             if key.startswith('loss_'):
                 total_loss += loss
                 detailed_losses[key] = loss.item()
+        
+        # 🔑 确保所有必要的损失键都存在
+        required_keys = ['loss_objectness', 'loss_rpn_box_reg', 'loss_classifier', 'loss_box_reg']
+        for key in required_keys:
+            if key not in detailed_losses:
+                detailed_losses[key] = loss_dict.get(key, torch.tensor(0.0)).item()
         
         # 确保返回张量
         if not isinstance(total_loss, torch.Tensor):

@@ -121,50 +121,66 @@ class FasterRCNNHead(nn.Module):
             # RPN前向传播
             rpn_output = self.rpn(images, features, targets)
             
-            # 处理RPN返回格式
-            if isinstance(rpn_output, tuple):
-                # rpn 返回 (proposals, loss_dict)
-                proposals, proposal_losses = rpn_output
+            # 🔴 修正：根据源码，RPN返回 (boxes, losses_dict)
+            # losses_dict 已经是字典格式，包含 loss_objectness 和 loss_rpn_box_reg
+            if isinstance(rpn_output, tuple) and len(rpn_output) == 2:
+                proposals, rpn_losses_dict = rpn_output
+                # rpn_losses_dict 应该是字典：{"loss_objectness": tensor, "loss_rpn_box_reg": tensor}
             else:
-                # 如果直接返回其他格式，需要适配
+                # 如果不是期望的格式，尝试处理
                 proposals = rpn_output
-                proposal_losses = {}
+                rpn_losses_dict = {}
             
             # ROI Heads前向传播
             roi_output = self.roi_heads(features, proposals, image_sizes, targets)
             
-            # 处理ROI Heads返回格式
-            if isinstance(roi_output, tuple):
-                # roi_heads 返回 (loss_dict, detections)
-                detector_losses = roi_output[0]
-            elif isinstance(roi_output, dict):
-                # 直接返回损失字典
-                detector_losses = roi_output
-            elif isinstance(roi_output, list):
-                # 如果是列表，转换为字典
-                detector_losses = {f'loss_{i}': loss for i, loss in enumerate(roi_output)}
+            # 🔴 修正：根据源码，ROI Heads返回 (detections, losses_dict)
+            # 训练模式下：losses_dict 包含 loss_classifier 和 loss_box_reg
+            if isinstance(roi_output, tuple) and len(roi_output) == 2:
+                # roi_output[0] 是检测结果（训练时可能为空或占位符）
+                # roi_output[1] 是损失字典
+                roi_losses_dict = roi_output[1]
+                # roi_losses_dict 应该是字典：{"loss_classifier": tensor, "loss_box_reg": tensor}
             else:
-                detector_losses = {}
+                # 如果不是期望的格式
+                roi_losses_dict = {}
             
-            # 处理proposal_losses格式
-            if isinstance(proposal_losses, tuple):
-                # 如果是元组，取第二个元素（假设是损失字典）
-                proposal_losses_dict = proposal_losses[1] if len(proposal_losses) > 1 else {}
-            elif isinstance(proposal_losses, dict):
-                proposal_losses_dict = proposal_losses
-            elif isinstance(proposal_losses, list):
-                proposal_losses_dict = {f'rpn_loss_{i}': loss for i, loss in enumerate(proposal_losses)}
-            else:
-                proposal_losses_dict = {}
-            
-            # 合并损失
+            # 🔴 关键：合并两个损失字典
             losses = {}
-            losses.update(detector_losses)
-            losses.update(proposal_losses_dict)
             
-            # 如果合并后还是空的，创建一个默认损失
-            if not losses:
-                losses = {'loss_default': torch.tensor(0.0, device=features.device)}
+            # 首先添加RPN损失
+            if isinstance(rpn_losses_dict, dict):
+                # 确保这两个键都存在
+                if "loss_objectness" in rpn_losses_dict:
+                    losses["loss_objectness"] = rpn_losses_dict["loss_objectness"]
+                else:
+                    losses["loss_objectness"] = torch.tensor(0.0, device=first_feature.device)
+                    
+                if "loss_rpn_box_reg" in rpn_losses_dict:
+                    losses["loss_rpn_box_reg"] = rpn_losses_dict["loss_rpn_box_reg"]
+                else:
+                    losses["loss_rpn_box_reg"] = torch.tensor(0.0, device=first_feature.device)
+            else:
+                # 如果不是字典，设置默认值
+                losses["loss_objectness"] = torch.tensor(0.0, device=first_feature.device)
+                losses["loss_rpn_box_reg"] = torch.tensor(0.0, device=first_feature.device)
+            
+            # 然后添加ROI Head损失
+            if isinstance(roi_losses_dict, dict):
+                # 确保这两个键都存在
+                if "loss_classifier" in roi_losses_dict:
+                    losses["loss_classifier"] = roi_losses_dict["loss_classifier"]
+                else:
+                    losses["loss_classifier"] = torch.tensor(0.0, device=first_feature.device)
+                    
+                if "loss_box_reg" in roi_losses_dict:
+                    losses["loss_box_reg"] = roi_losses_dict["loss_box_reg"]
+                else:
+                    losses["loss_box_reg"] = torch.tensor(0.0, device=first_feature.device)
+            else:
+                # 如果不是字典，设置默认值
+                losses["loss_classifier"] = torch.tensor(0.0, device=first_feature.device)
+                losses["loss_box_reg"] = torch.tensor(0.0, device=first_feature.device)
             
             return losses
         
