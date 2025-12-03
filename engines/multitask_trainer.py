@@ -282,102 +282,127 @@ class Trainer:
             self.history['learning_rates'].append(metrics['learning_rate'])
 
     def plot_training_curves(self, save_path: str = None):
-        """绘制训练曲线 - 增强FasterRCNN版本"""
-        if save_path is None:
-            save_path = "pics/visualization/training_curves.png"
-        
-        epochs = range(1, len(self.history['train_total_loss']) + 1)
-        
-        plt.figure(figsize=(24, 12))
-        
-        # 子图1: 总损失
-        plt.subplot(2, 3, 1)
-        plt.plot(epochs, self.history['train_total_loss'], 'b-', label='Train Total', linewidth=2)
-        if self.history['val_total_loss']:
-            plt.plot(epochs, self.history['val_total_loss'], 'r-', label='Val Total', linewidth=2)
-        plt.xlabel('Epoch'); plt.ylabel('Total Loss'); plt.title('Total Loss Curve')
-        plt.legend(); plt.grid(True, alpha=0.3)
-        
-        # 子图2: 检测损失
-        plt.subplot(2, 3, 2)
-        plt.plot(epochs, self.history['train_det_loss'], 'g-', label='Train Det', linewidth=2)
-        if self.history['val_det_loss']:
-            plt.plot(epochs, self.history['val_det_loss'], 'orange', label='Val Det', linewidth=2)
-        plt.xlabel('Epoch'); plt.ylabel('Detection Loss'); plt.title('Detection Loss Curve')
-        plt.legend(); plt.grid(True, alpha=0.3)
-        
-        # 子图3: 增强损失
-        plt.subplot(2, 3, 3)
-        plt.plot(epochs, self.history['train_enh_loss'], 'purple', label='Train Enh', linewidth=2)
-        if self.history['val_enh_loss']:
-            plt.plot(epochs, self.history['val_enh_loss'], 'brown', label='Val Enh', linewidth=2)
-        plt.xlabel('Epoch'); plt.ylabel('Enhancement Loss'); plt.title('Enhancement Loss Curve')
-        plt.legend(); plt.grid(True, alpha=0.3)
-        
-        # 子图4: 检测损失分解 - 修复版本
-        plt.subplot(2, 3, 4)
-
-        # 绘制训练集检测损失组件
-        # 1. RPN相关损失
-        if any(loss > 0 for loss in self.history['train_det_objectness']):
-            plt.plot(epochs, self.history['train_det_objectness'], 'red', label='Train Obj (RPN)', linewidth=2, linestyle='-')
-            plt.plot(epochs, self.history['train_det_rpn_box_reg'], 'blue', label='Train RPN Box', linewidth=2, linestyle='-')
-
-        # 2. ROI Head相关损失 - 需要检查这些键是否存在
-        if 'train_det_classifier' in self.history and any(loss > 0 for loss in self.history['train_det_classifier']):
-            plt.plot(epochs, self.history['train_det_classifier'], 'green', label='Train Cls (ROI)', linewidth=2, linestyle='-')
-            plt.plot(epochs, self.history['train_det_box_reg'], 'purple', label='Train ROI Box', linewidth=2, linestyle='-')
-
-        # 绘制验证集检测损失组件
-        # 3. 验证集RPN相关损失
-        if self.history.get('val_det_objectness') and any(loss > 0 for loss in self.history['val_det_objectness']):
-            plt.plot(epochs, self.history['val_det_objectness'], 'pink', label='Val Obj (RPN)', linewidth=1, linestyle='--')
-        if self.history.get('val_det_rpn_box_reg') and any(loss > 0 for loss in self.history['val_det_rpn_box_reg']):
-            plt.plot(epochs, self.history['val_det_rpn_box_reg'], 'cyan', label='Val RPN Box', linewidth=1, linestyle='--')
-
-        # 4. 验证集ROI Head相关损失
-        if self.history.get('val_det_classifier') and any(loss > 0 for loss in self.history['val_det_classifier']):
-            plt.plot(epochs, self.history['val_det_classifier'], 'lightgreen', label='Val Cls (ROI)', linewidth=1, linestyle='--')
-        if self.history.get('val_det_box_reg') and any(loss > 0 for loss in self.history['val_det_box_reg']):
-            plt.plot(epochs, self.history['val_det_box_reg'], 'violet', label='Val ROI Box', linewidth=1, linestyle='--')
-
-        plt.xlabel('Epoch')
-        plt.ylabel('Detection Components')
-        plt.title('Detection Loss Components (RPN + ROI Head)')
-        plt.legend(fontsize=8, loc='upper right')
-        plt.grid(True, alpha=0.3)
-        
-        # 子图5: 增强损失分解
-        plt.subplot(2, 3, 5)
-        plt.plot(epochs, self.history['train_enh_pixel_loss'], 'cyan', label='Train Pixel', linewidth=2)
-        if self.history['val_enh_pixel_loss']:
-            plt.plot(epochs, self.history['val_enh_pixel_loss'], 'blue', label='Val Pixel', linewidth=2)
-        if any(loss > 0 for loss in self.history['train_enh_perceptual_loss']):
-            plt.plot(epochs, self.history['train_enh_perceptual_loss'], 'magenta', label='Train Perceptual', linewidth=2)
-            if self.history['val_enh_perceptual_loss']:
-                plt.plot(epochs, self.history['val_enh_perceptual_loss'], 'red', label='Val Perceptual', linewidth=2)
-        plt.xlabel('Epoch'); plt.ylabel('Enhancement Components'); plt.title('Enhancement Loss Components')
-        plt.legend(); plt.grid(True, alpha=0.3)
-        
-        # 子图6: 一致性损失
-        plt.subplot(2, 3, 6)
-        plt.plot(epochs, self.history['train_consistency_loss'], 'teal', label='Train Cons', linewidth=2)
-        if self.history['val_consistency_loss']:
-            plt.plot(epochs, self.history['val_consistency_loss'], 'coral', label='Val Cons', linewidth=2)
-        plt.xlabel('Epoch'); plt.ylabel('Consistency Loss'); plt.title('Consistency Loss Curve')
-        plt.legend(); plt.grid(True, alpha=0.3)
-        
-        '''# 子图7: 学习率
-        plt.subplot(2, 4, 7)
-        plt.plot(epochs, self.history['learning_rates'], 'gold', label='Learning Rate', linewidth=2)
-        plt.xlabel('Epoch'); plt.ylabel('Learning Rate'); plt.title('Learning Rate Schedule')
-        plt.legend(); plt.grid(True, alpha=0.3)'''
-        
-        plt.tight_layout()
-        plt.savefig(save_path, dpi=300, bbox_inches='tight')
-        plt.close()
-        
-        print(f"训练曲线已保存到: {save_path}")
+        """绘制训练曲线 - 修复版本"""
+        try:
+            if save_path is None:
+                save_path = "pics/visualization/training_curves.png"
+            
+            # 确保目录存在
+            Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+            
+            # 检查是否有训练数据
+            if not self.history['train_total_loss']:
+                print("⚠️ 没有训练数据可绘制")
+                return False
+            
+            epochs = range(1, len(self.history['train_total_loss']) + 1)
+            
+            # 修正：创建2x3的6个子图（而不是2x4的7个子图）
+            fig, axes = plt.subplots(2, 3, figsize=(18, 12))
+            axes = axes.flatten()
+            
+            # 子图1: 总损失
+            axes[0].plot(epochs, self.history['train_total_loss'], 'b-', label='Train Total', linewidth=2)
+            if self.history['val_total_loss']:
+                axes[0].plot(epochs, self.history['val_total_loss'], 'r-', label='Val Total', linewidth=2)
+            axes[0].set_xlabel('Epoch')
+            axes[0].set_ylabel('Total Loss')
+            axes[0].set_title('Total Loss Curve')
+            axes[0].legend()
+            axes[0].grid(True, alpha=0.3)
+            
+            # 子图2: 检测损失
+            axes[1].plot(epochs, self.history['train_det_loss'], 'g-', label='Train Det', linewidth=2)
+            if self.history['val_det_loss']:
+                axes[1].plot(epochs, self.history['val_det_loss'], 'orange', label='Val Det', linewidth=2)
+            axes[1].set_xlabel('Epoch')
+            axes[1].set_ylabel('Detection Loss')
+            axes[1].set_title('Detection Loss Curve')
+            axes[1].legend()
+            axes[1].grid(True, alpha=0.3)
+            
+            # 子图3: 增强损失
+            axes[2].plot(epochs, self.history['train_enh_loss'], 'purple', label='Train Enh', linewidth=2)
+            if self.history['val_enh_loss']:
+                axes[2].plot(epochs, self.history['val_enh_loss'], 'brown', label='Val Enh', linewidth=2)
+            axes[2].set_xlabel('Epoch')
+            axes[2].set_ylabel('Enhancement Loss')
+            axes[2].set_title('Enhancement Loss Curve')
+            axes[2].legend()
+            axes[2].grid(True, alpha=0.3)
+            
+            # 子图4: 检测损失分解
+            # 绘制训练集检测损失组件
+            if any(loss > 0 for loss in self.history['train_det_objectness']):
+                axes[3].plot(epochs, self.history['train_det_objectness'], 'red', label='Train Obj (RPN)', linewidth=2)
+                axes[3].plot(epochs, self.history['train_det_rpn_box_reg'], 'blue', label='Train RPN Box', linewidth=2)
+            
+            if 'train_det_classifier' in self.history and any(loss > 0 for loss in self.history['train_det_classifier']):
+                axes[3].plot(epochs, self.history['train_det_classifier'], 'green', label='Train Cls (ROI)', linewidth=2)
+                axes[3].plot(epochs, self.history['train_det_box_reg'], 'purple', label='Train ROI Box', linewidth=2)
+            
+            # 绘制验证集检测损失组件
+            if self.history.get('val_det_objectness') and any(loss > 0 for loss in self.history['val_det_objectness']):
+                axes[3].plot(epochs, self.history['val_det_objectness'], 'pink', label='Val Obj (RPN)', linewidth=1, linestyle='--')
+            if self.history.get('val_det_rpn_box_reg') and any(loss > 0 for loss in self.history['val_det_rpn_box_reg']):
+                axes[3].plot(epochs, self.history['val_det_rpn_box_reg'], 'cyan', label='Val RPN Box', linewidth=1, linestyle='--')
+            
+            if self.history.get('val_det_classifier') and any(loss > 0 for loss in self.history['val_det_classifier']):
+                axes[3].plot(epochs, self.history['val_det_classifier'], 'lightgreen', label='Val Cls (ROI)', linewidth=1, linestyle='--')
+            if self.history.get('val_det_box_reg') and any(loss > 0 for loss in self.history['val_det_box_reg']):
+                axes[3].plot(epochs, self.history['val_det_box_reg'], 'violet', label='Val ROI Box', linewidth=1, linestyle='--')
+            
+            axes[3].set_xlabel('Epoch')
+            axes[3].set_ylabel('Detection Components')
+            axes[3].set_title('Detection Loss Components')
+            axes[3].legend(fontsize=8, loc='upper right')
+            axes[3].grid(True, alpha=0.3)
+            
+            # 子图5: 增强损失分解
+            axes[4].plot(epochs, self.history['train_enh_pixel_loss'], 'cyan', label='Train Pixel', linewidth=2)
+            if self.history['val_enh_pixel_loss']:
+                axes[4].plot(epochs, self.history['val_enh_pixel_loss'], 'blue', label='Val Pixel', linewidth=2)
+            if any(loss > 0 for loss in self.history['train_enh_perceptual_loss']):
+                axes[4].plot(epochs, self.history['train_enh_perceptual_loss'], 'magenta', label='Train Perceptual', linewidth=2)
+                if self.history['val_enh_perceptual_loss']:
+                    axes[4].plot(epochs, self.history['val_enh_perceptual_loss'], 'red', label='Val Perceptual', linewidth=2)
+            axes[4].set_xlabel('Epoch')
+            axes[4].set_ylabel('Enhancement Components')
+            axes[4].set_title('Enhancement Loss Components')
+            axes[4].legend()
+            axes[4].grid(True, alpha=0.3)
+            
+            # 子图6: 一致性损失和学习率（合并显示）
+            # 左轴：一致性损失
+            ax6 = axes[5]
+            ax6.plot(epochs, self.history['train_consistency_loss'], 'teal', label='Train Consistency', linewidth=2)
+            if self.history['val_consistency_loss']:
+                ax6.plot(epochs, self.history['val_consistency_loss'], 'coral', label='Val Consistency', linewidth=2)
+            ax6.set_xlabel('Epoch')
+            ax6.set_ylabel('Consistency Loss', color='teal')
+            ax6.set_title('Consistency Loss & Learning Rate')
+            ax6.legend(loc='upper left')
+            ax6.grid(True, alpha=0.3)
+            
+            # 右轴：学习率
+            if self.history['learning_rates']:
+                ax6_right = ax6.twinx()
+                ax6_right.plot(epochs, self.history['learning_rates'], 'gold', label='Learning Rate', linewidth=2)
+                ax6_right.set_ylabel('Learning Rate', color='gold')
+                ax6_right.legend(loc='upper right')
+                # 学习率通常使用对数坐标
+                ax6_right.set_yscale('log')
+            
+            plt.tight_layout()
+            plt.savefig(save_path, dpi=300, bbox_inches='tight')
+            plt.close()
+            
+            print(f"📈 训练曲线已保存到: {save_path}")
+            return True
+            
+        except Exception as e:
+            print(f"⚠️ 绘制训练曲线失败: {e}")
+            return False
 
     def save_checkpoint(self, epoch: int, best_val_loss: float = None):
         """保存检查点"""

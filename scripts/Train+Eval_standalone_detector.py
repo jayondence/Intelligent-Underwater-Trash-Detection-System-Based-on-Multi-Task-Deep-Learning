@@ -141,6 +141,15 @@ def main():
         # 保存检查点
         trainer.save_checkpoint(epoch, train_stats, val_stats)
         
+        # 定期生成训练曲线（每5个epoch或最后一个epoch）
+        if (epoch + 1) % 5 == 0 or (epoch + 1) == cfg['training']['epochs']:
+            vis_dir = exp_dir / 'visualizations'
+            vis_dir.mkdir(parents=True, exist_ok=True)
+            curve_path = vis_dir / f'training_curves_epoch_{epoch+1}.png'
+            success = trainer.plot_training_curves(save_path=str(curve_path))
+            if success:
+                logger.info(f"📈 训练曲线已保存: {curve_path}")
+        
         # 学习率调度
         if scheduler:
             if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
@@ -153,8 +162,21 @@ def main():
 
     # 7. 训练完成
     logger.info("✅ 训练完成!")
-    trainer.plot_training_curves(save_path=str(exp_dir / 'visualizations' / 'training_curves.png'))
+    
+    # 生成最终训练曲线
+    vis_dir = exp_dir / 'visualizations'
+    vis_dir.mkdir(parents=True, exist_ok=True)
+    final_curve_path = vis_dir / 'training_curves_final.png'
+    trainer.plot_training_curves(save_path=str(final_curve_path))
+    
+    # 打印训练摘要
     trainer.print_training_summary()
+    
+    # 保存训练历史
+    history_path = exp_dir / 'training_history.json'
+    with open(history_path, 'w') as f:
+        json.dump(trainer.history, f, indent=4, default=lambda x: float(x) if isinstance(x, (np.float32, np.float64)) else x)
+    logger.info(f"📊 训练历史已保存: {history_path}")
 
     # 8. 最终评估
     logger.info("📊 开始最终评估...")
@@ -169,8 +191,6 @@ def main():
     
     # 使用评估适配器
     eval_model = EvalAdapter(model)
-    vis_dir = exp_dir / 'visualizations'
-    vis_dir.mkdir(parents=True, exist_ok=True)
     
     # 动态获取类别名
     classes = train_dataset.classes

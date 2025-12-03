@@ -181,6 +181,7 @@ def main():
             )
 
         logger.info("训练完成!")
+        
         # 训练曲线
         vis_dir = (Path(exp_dir) / 'visualizations')
         vis_dir.mkdir(parents=True, exist_ok=True)

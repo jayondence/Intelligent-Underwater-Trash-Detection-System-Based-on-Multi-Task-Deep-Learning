@@ -269,109 +269,115 @@ class DetectionTrainer:
             self.history['epoch_times'].append(metrics.get('epoch_time', 0.0))
 
     def plot_training_curves(self, save_path: str = None):
-        """绘制训练曲线 - 完整版本"""
-        if save_path is None:
-            save_path = self.save_dir / "training_curves.png"
-        
-        # 确保目录存在
-        Path(save_path).parent.mkdir(parents=True, exist_ok=True)
-        
-        epochs = range(1, len(self.history['train_total_loss']) + 1)
-        
-        fig, axes = plt.subplots(2, 3, figsize=(18, 12))
-        axes = axes.flatten()
-        
-        # 子图1: 总损失
-        axes[0].plot(epochs, self.history['train_total_loss'], 'b-', label='Train Total', linewidth=2)
-        if self.history['val_total_loss']:
-            axes[0].plot(epochs, self.history['val_total_loss'], 'r-', label='Val Total', linewidth=2)
-        axes[0].set_xlabel('Epoch')
-        axes[0].set_ylabel('Total Loss')
-        axes[0].set_title('Total Loss Curve')
-        axes[0].legend()
-        axes[0].grid(True, alpha=0.3)
-        
-        # 子图2: RPN损失（修复版，包含两个组件）
-        axes[1].plot(epochs, self.history['train_det_objectness'], 'red', label='Train Objectness', linewidth=2)
-        axes[1].plot(epochs, self.history['train_det_rpn_box_reg'], 'blue', label='Train RPN Box', linewidth=2)
-        if self.history['val_det_objectness']:
-            axes[1].plot(epochs, self.history['val_det_objectness'], 'pink', label='Val Objectness', linewidth=1, linestyle='--')
-        if self.history['val_det_rpn_box_reg']:
-            axes[1].plot(epochs, self.history['val_det_rpn_box_reg'], 'cyan', label='Val RPN Box', linewidth=1, linestyle='--')
-        axes[1].set_xlabel('Epoch')
-        axes[1].set_ylabel('Loss')
-        axes[1].set_title('RPN Loss Components')
-        axes[1].legend(fontsize=9)
-        axes[1].grid(True, alpha=0.3)
-        
-        # 子图3: ROI Head损失（新增）
-        axes[2].plot(epochs, self.history['train_det_classifier'], 'green', label='Train Classifier', linewidth=2)
-        axes[2].plot(epochs, self.history['train_det_box_reg'], 'purple', label='Train ROI Box', linewidth=2)
-        if self.history.get('val_det_classifier') and len(self.history['val_det_classifier']) > 0:
-            axes[2].plot(epochs, self.history['val_det_classifier'], 'lightgreen', label='Val Classifier', linewidth=1, linestyle='--')
-        if self.history.get('val_det_box_reg') and len(self.history['val_det_box_reg']) > 0:
-            axes[2].plot(epochs, self.history['val_det_box_reg'], 'violet', label='Val ROI Box', linewidth=1, linestyle='--')
-        axes[2].set_xlabel('Epoch')
-        axes[2].set_ylabel('Loss')
-        axes[2].set_title('ROI Head Loss Components')
-        axes[2].legend(fontsize=9)
-        axes[2].grid(True, alpha=0.3)
-        
-        # 子图4: 综合检测损失对比
-        axes[3].plot(epochs, self.history['train_det_objectness'], 'red', alpha=0.6, label='Train Objectness', linewidth=1)
-        axes[3].plot(epochs, self.history['train_det_classifier'], 'green', alpha=0.6, label='Train Classifier', linewidth=1)
-        if self.history['val_det_objectness']:
-            axes[3].plot(epochs, self.history['val_det_objectness'], 'pink', alpha=0.4, label='Val Objectness', linewidth=0.5, linestyle='--')
-        if self.history.get('val_det_classifier') and len(self.history['val_det_classifier']) > 0:
-            axes[3].plot(epochs, self.history['val_det_classifier'], 'lightgreen', alpha=0.4, label='Val Classifier', linewidth=0.5, linestyle='--')
-        axes[3].set_xlabel('Epoch')
-        axes[3].set_ylabel('Classification Loss')
-        axes[3].set_title('Classification Loss Comparison')
-        axes[3].legend(fontsize=8)
-        axes[3].grid(True, alpha=0.3)
-        
-        # 子图5: 回归损失对比
-        axes[4].plot(epochs, self.history['train_det_rpn_box_reg'], 'blue', alpha=0.6, label='Train RPN Box', linewidth=1)
-        axes[4].plot(epochs, self.history['train_det_box_reg'], 'purple', alpha=0.6, label='Train ROI Box', linewidth=1)
-        if self.history['val_det_rpn_box_reg']:
-            axes[4].plot(epochs, self.history['val_det_rpn_box_reg'], 'cyan', alpha=0.4, label='Val RPN Box', linewidth=0.5, linestyle='--')
-        if self.history.get('val_det_box_reg') and len(self.history['val_det_box_reg']) > 0:
-            axes[4].plot(epochs, self.history['val_det_box_reg'], 'violet', alpha=0.4, label='Val ROI Box', linewidth=0.5, linestyle='--')
-        axes[4].set_xlabel('Epoch')
-        axes[4].set_ylabel('Regression Loss')
-        axes[4].set_title('Regression Loss Comparison')
-        axes[4].legend(fontsize=8)
-        axes[4].grid(True, alpha=0.3)
-        
-        # 子图6: 四个损失组件综合对比图
-        axes[5].plot(epochs, self.history['train_det_objectness'], 'red', label='Train Objectness', linewidth=2, alpha=0.8)
-        axes[5].plot(epochs, self.history['train_det_rpn_box_reg'], 'blue', label='Train RPN Box', linewidth=2, alpha=0.8)
-        axes[5].plot(epochs, self.history['train_det_classifier'], 'green', label='Train Classifier', linewidth=2, alpha=0.8)
-        axes[5].plot(epochs, self.history['train_det_box_reg'], 'purple', label='Train ROI Box', linewidth=2, alpha=0.8)
+        """绘制训练曲线 - 修复版本"""
+        try:
+            if save_path is None:
+                save_path = self.save_dir / "training_curves.png"
+            
+            # 确保目录存在
+            Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+            
+            # 检查是否有训练数据
+            if not self.history['train_total_loss']:
+                print("⚠️ 没有训练数据可绘制")
+                return False
+            
+            epochs = range(1, len(self.history['train_total_loss']) + 1)
+            
+            fig, axes = plt.subplots(2, 3, figsize=(18, 12))
+            axes = axes.flatten()
+            
+            # 子图1: 总损失
+            axes[0].plot(epochs, self.history['train_total_loss'], 'b-', label='Train Total', linewidth=2)
+            if self.history['val_total_loss']:
+                axes[0].plot(epochs, self.history['val_total_loss'], 'r-', label='Val Total', linewidth=2)
+            axes[0].set_xlabel('Epoch')
+            axes[0].set_ylabel('Total Loss')
+            axes[0].set_title('Total Loss Curve')
+            axes[0].legend()
+            axes[0].grid(True, alpha=0.3)
+            
+            # 子图2: RPN损失
+            axes[1].plot(epochs, self.history['train_det_objectness'], 'red', label='Train Objectness', linewidth=2)
+            axes[1].plot(epochs, self.history['train_det_rpn_box_reg'], 'blue', label='Train RPN Box', linewidth=2)
+            if self.history['val_det_objectness']:
+                axes[1].plot(epochs, self.history['val_det_objectness'], 'pink', label='Val Objectness', linewidth=1, linestyle='--')
+            if self.history['val_det_rpn_box_reg']:
+                axes[1].plot(epochs, self.history['val_det_rpn_box_reg'], 'cyan', label='Val RPN Box', linewidth=1, linestyle='--')
+            axes[1].set_xlabel('Epoch')
+            axes[1].set_ylabel('Loss')
+            axes[1].set_title('RPN Loss Components')
+            axes[1].legend(fontsize=9)
+            axes[1].grid(True, alpha=0.3)
+            
+            # 子图3: ROI Head损失
+            axes[2].plot(epochs, self.history['train_det_classifier'], 'green', label='Train Classifier', linewidth=2)
+            axes[2].plot(epochs, self.history['train_det_box_reg'], 'purple', label='Train ROI Box', linewidth=2)
+            if self.history.get('val_det_classifier') and len(self.history['val_det_classifier']) > 0:
+                axes[2].plot(epochs, self.history['val_det_classifier'], 'lightgreen', label='Val Classifier', linewidth=1, linestyle='--')
+            if self.history.get('val_det_box_reg') and len(self.history['val_det_box_reg']) > 0:
+                axes[2].plot(epochs, self.history['val_det_box_reg'], 'violet', label='Val ROI Box', linewidth=1, linestyle='--')
+            axes[2].set_xlabel('Epoch')
+            axes[2].set_ylabel('Loss')
+            axes[2].set_title('ROI Head Loss Components')
+            axes[2].legend(fontsize=9)
+            axes[2].grid(True, alpha=0.3)
+            
+            # 子图4: 学习率曲线
+            if self.history['learning_rates']:
+                axes[3].plot(epochs, self.history['learning_rates'], 'orange', label='Learning Rate', linewidth=2)
+                axes[3].set_xlabel('Epoch')
+                axes[3].set_ylabel('Learning Rate')
+                axes[3].set_title('Learning Rate Schedule')
+                axes[3].legend()
+                axes[3].grid(True, alpha=0.3)
+                axes[3].set_yscale('log')
+            else:
+                axes[3].text(0.5, 0.5, 'No learning rate data', 
+                           horizontalalignment='center', verticalalignment='center',
+                           transform=axes[3].transAxes)
+                axes[3].set_title('Learning Rate Schedule')
+            
+            # 子图5: 训练时间
+            if self.history['epoch_times']:
+                axes[4].plot(epochs, self.history['epoch_times'], 'brown', label='Epoch Time', linewidth=2)
+                axes[4].set_xlabel('Epoch')
+                axes[4].set_ylabel('Time (seconds)')
+                axes[4].set_title('Training Time per Epoch')
+                axes[4].legend()
+                axes[4].grid(True, alpha=0.3)
+            else:
+                axes[4].text(0.5, 0.5, 'No epoch time data', 
+                           horizontalalignment='center', verticalalignment='center',
+                           transform=axes[4].transAxes)
+                axes[4].set_title('Training Time per Epoch')
+            
+            # 子图6: 综合对比
+            axes[5].plot(epochs, self.history['train_total_loss'], 'black', label='Train Total', linewidth=3, alpha=0.8)
+            if self.history['val_total_loss']:
+                axes[5].plot(epochs, self.history['val_total_loss'], 'gray', label='Val Total', linewidth=3, alpha=0.8)
+            
+            if self.history['train_det_objectness']:
+                axes[5].plot(epochs, self.history['train_det_objectness'], 'red', alpha=0.4, label='Train Objectness', linewidth=1)
+            if self.history['train_det_classifier']:
+                axes[5].plot(epochs, self.history['train_det_classifier'], 'green', alpha=0.4, label='Train Classifier', linewidth=1)
+            
+            axes[5].set_xlabel('Epoch')
+            axes[5].set_ylabel('Loss')
+            axes[5].set_title('Overall Training Progress')
+            axes[5].legend(fontsize=8)
+            axes[5].grid(True, alpha=0.3)
 
-        # 如果验证损失存在，添加验证损失对比
-        if self.history['val_det_objectness']:
-            axes[5].plot(epochs, self.history['val_det_objectness'], 'pink', label='Val Objectness', 
-                        linewidth=1, linestyle='--', alpha=0.6)
-        if self.history['val_det_rpn_box_reg']:
-            axes[5].plot(epochs, self.history['val_det_rpn_box_reg'], 'cyan', label='Val RPN Box', 
-                        linewidth=1, linestyle='--', alpha=0.6)
-        if self.history.get('val_det_classifier') and len(self.history['val_det_classifier']) > 0:
-            axes[5].plot(epochs, self.history['val_det_classifier'], 'lightgreen', label='Val Classifier', 
-                        linewidth=1, linestyle='--', alpha=0.6)
-        if self.history.get('val_det_box_reg') and len(self.history['val_det_box_reg']) > 0:
-            axes[5].plot(epochs, self.history['val_det_box_reg'], 'violet', label='Val ROI Box', 
-                        linewidth=1, linestyle='--', alpha=0.6)
-
-        axes[5].set_xlabel('Epoch')
-        axes[5].set_ylabel('Loss Value')
-        axes[5].set_title('FasterRCNN All Loss Components Comparison')
-        axes[5].legend(fontsize=8, loc='upper right', ncol=2)
-        axes[5].grid(True, alpha=0.3)
-
-        # 可选：添加对数尺度，如果损失值范围差异很大
-        # axes[5].set_yscale('log')
-        # axes[5].set_title('FasterRCNN All Loss Components (Log Scale)')
+            plt.tight_layout()
+            plt.savefig(save_path, dpi=150, bbox_inches='tight')
+            plt.close()
+            
+            print(f"📈 训练曲线已保存到: {save_path}")
+            return True
+            
+        except Exception as e:
+            print(f"⚠️ 绘制训练曲线失败: {e}")
+            return False
 
     def save_checkpoint(self, epoch: int, train_metrics: Dict = None, val_metrics: Dict = None):
         """保存检查点"""
@@ -390,15 +396,17 @@ class DetectionTrainer:
         
         # 常规检查点
         checkpoint_path = self.save_dir / f'det_checkpoint_epoch_{epoch}.pth'
-        torch.save(checkpoint, checkpoint_path)
+        if epoch % 5 == 0 or epoch == 0:
+            torch.save(checkpoint, checkpoint_path)
+            print(f"💾 检测模型检查点已保存: {checkpoint_path}")
         
         # 最佳检查点
-        if val_metrics and val_metrics.get('val_total_loss', float('inf')) <= self.best_val_loss:
+        if val_metrics and val_metrics.get('val_total_loss', float('inf')) < self.best_val_loss:
             best_checkpoint_path = self.save_dir / 'det_checkpoint_best.pth'
             torch.save(checkpoint, best_checkpoint_path)
             print(f"🏆 最佳模型已保存: {best_checkpoint_path} (val_loss: {val_metrics['val_total_loss']:.4f})")
-        
-        print(f"💾 检测模型检查点已保存: {checkpoint_path}")
+            # 更新训练器内部的best_val_loss，保持同步
+            self.best_val_loss = val_metrics['val_total_loss']
         
         return checkpoint_path
 
@@ -445,31 +453,3 @@ class DetectionTrainer:
         for key, value in summary.items():
             print(f"{key:20}: {value}")
         print("="*50)
-
-
-# 工具函数
-def create_detection_trainer(model, train_loader, val_loader, config):
-    """创建检测训练器的工厂函数"""
-    from utils.training import create_optimizer_improved, create_scheduler_improved
-    
-    # 优化器
-    optimizer = create_optimizer_improved(model, config['training'])
-    
-    # 学习率调度器
-    scheduler = create_scheduler_improved(optimizer, config['training'])
-    
-    # 设备
-    device = torch.device(config['training']['device'] if torch.cuda.is_available() else "cpu")
-    
-    # 训练器
-    trainer = DetectionTrainer(
-        model=model,
-        optimizer=optimizer,
-        device=device,
-        scheduler=scheduler,
-        config=config,
-        log_interval=config['training'].get('log_interval', 20),
-        save_dir=config['training'].get('save_dir', 'checkpoints_detection')
-    )
-    
-    return trainer
