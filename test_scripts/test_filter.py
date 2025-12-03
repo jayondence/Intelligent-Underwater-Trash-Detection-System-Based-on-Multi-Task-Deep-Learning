@@ -31,7 +31,7 @@ def debug_detection_filter():
     detections = outputs['detections']
     print(f"📊 原始检测输出数量: {len(detections)}")
     
-    # 方法1：检查过滤前的原始分数
+    # 方法1：检查过滤前的原始分数（修改后）
     print("\n🎯 方法1: 手动检查ROI Heads输出")
     _debug_roi_heads_output(model, dummy_input)
     
@@ -42,9 +42,12 @@ def debug_detection_filter():
     # 方法3：检查RPN输出
     print("\n🎯 方法3: 检查RPN提议框")
     _debug_rpn_output(model, dummy_input)
+    
+    # 方法4：直接调试内部状态
+    _debug_detector_internal(model, dummy_input)
 
 def _debug_roi_heads_output(model, input_tensor):
-    """调试ROI Heads的原始输出"""
+    """调试ROI Heads的原始输出 - 使用与方法2相同的调用路径"""
     try:
         # 获取检测头
         detector_head = model.detector_head
@@ -57,59 +60,104 @@ def _debug_roi_heads_output(model, input_tensor):
         detector_head.roi_heads.score_thresh = 0.0
         
         with torch.no_grad():
-            # 手动调用检测流程
-            encoder_features = model.backbone(input_tensor)
-            detector_features = model.detector_adapter(encoder_features)
+            # 关键修改：使用与方法2相同的调用路径
+            # 通过model.forward()调用，而不是手动拼接流程
             
-            # 估计图像尺寸
-            first_feature = next(iter(detector_features.values()))
-            h, w = first_feature.shape[-2:]
-            estimated_image_size = (h * 32, w * 32)
-            image_sizes = [estimated_image_size] * input_tensor.shape[0]
+            # 1. 保存原始的training模式
+            original_training = model.training
             
-            # 创建ImageList
-            from torchvision.models.detection.image_list import ImageList
-            dummy_images = torch.randn(input_tensor.shape[0], 3, *estimated_image_size, 
-                                     device=input_tensor.device)
-            images = ImageList(dummy_images, image_sizes)
+            # 2. 确保在eval模式（与方法2一致）
+            model.eval()
             
-            # RPN前向
-            rpn_output = detector_head.rpn(images, detector_features)
-            if isinstance(rpn_output, tuple):
-                proposals, _ = rpn_output
-            else:
-                proposals = rpn_output
+            # 3. 使用方法2的调用方式
+            outputs = model(input_tensor, training_mode=False)
             
-            # ROI Heads前向（阈值=0）
-            roi_output = detector_head.roi_heads(detector_features, proposals, image_sizes)
+            # 4. 检查detections
+            if 'detections' not in outputs:
+                print("❌ 没有detections输出")
+                return
             
-            if isinstance(roi_output, list) and len(roi_output) > 0:
-                total_detections = sum(len(det['boxes']) for det in roi_output)
+            detections = outputs['detections']
+            
+            # 5. 打印详细信息
+            if isinstance(detections, list) and len(detections) > 0:
+                total_detections = sum(len(det['boxes']) for det in detections)
                 print(f"阈值=0时的检测数量: {total_detections}")
                 
                 if total_detections > 0:
                     # 检查分数分布
-                    all_scores = torch.cat([det['scores'] for det in roi_output])
+                    all_scores = torch.cat([det['scores'] for det in detections])
                     print(f"分数统计:")
                     print(f"  最小值: {all_scores.min().item():.4f}")
                     print(f"  最大值: {all_scores.max().item():.4f}") 
                     print(f"  平均值: {all_scores.mean().item():.4f}")
                     print(f"  中位数: {all_scores.median().item():.4f}")
                     
+                    # 检查框坐标
+                    all_boxes = torch.cat([det['boxes'] for det in detections])
+                    print(f"边界框坐标范围:")
+                    print(f"  x1: [{all_boxes[:, 0].min().item():.1f}, {all_boxes[:, 0].max().item():.1f}]")
+                    print(f"  y1: [{all_boxes[:, 1].min().item():.1f}, {all_boxes[:, 1].max().item():.1f}]")
+                    print(f"  x2: [{all_boxes[:, 2].min().item():.1f}, {all_boxes[:, 2].max().item():.1f}]")
+                    print(f"  y2: [{all_boxes[:, 3].min().item():.1f}, {all_boxes[:, 3].max().item():.1f}]")
+                    
                     # 检查不同阈值的数量
                     thresholds = [0.001, 0.01, 0.05, 0.1, 0.3, 0.5]
                     print(f"不同阈值的检测数量:")
                     for thresh in thresholds:
-                        count = sum([(det['scores'] > thresh).sum().item() for det in roi_output])
+                        count = sum([(det['scores'] > thresh).sum().item() for det in detections])
                         print(f"  阈值 {thresh}: {count} 个检测")
             else:
-                print("❌ 即使阈值=0也没有检测输出")
+                print("❌ detections列表为空")
+            
+            # 6. 恢复原始training模式
+            if original_training:
+                model.train()
         
         # 恢复原始阈值
         detector_head.roi_heads.score_thresh = original_thresh
         
     except Exception as e:
         print(f"❌ 调试ROI Heads时出错: {e}")
+        import traceback
+        traceback.print_exc()
+
+def _debug_detector_internal(model, input_tensor):
+    """直接调试检测头内部状态"""
+    try:
+        print("\n🎯 方法4: 直接调试检测头内部状态")
+        
+        # 获取特征
+        with torch.no_grad():
+            encoder_features = model.backbone(input_tensor)
+            detector_features = model.detector_adapter(encoder_features)
+            
+            print(f"检测特征图信息:")
+            for name, feat in detector_features.items():
+                print(f"  {name}: shape={feat.shape}")
+            
+            # 检查第一个特征图的stride
+            first_feature_name = next(iter(detector_features.keys()))
+            first_feature = detector_features[first_feature_name]
+            h, w = first_feature.shape[-2:]
+            
+            # 估计图像尺寸（使用Multitask_model.py的逻辑）
+            if 'c2' in first_feature_name:
+                stride = 8
+            elif 'c3' in first_feature_name:
+                stride = 16
+            elif 'c4' in first_feature_name:
+                stride = 32
+            else:
+                stride = 8  # 默认
+            
+            estimated_size = (h * stride, w * stride)
+            print(f"使用的stride: {stride}")
+            print(f"估计的图像尺寸: {estimated_size}")
+            print(f"实际输入尺寸: {input_tensor.shape[-2:]}")
+            
+    except Exception as e:
+        print(f"❌ 调试内部状态时出错: {e}")
 
 def _test_different_thresholds(model, input_tensor):
     """测试不同置信度阈值"""

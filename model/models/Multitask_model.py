@@ -155,11 +155,8 @@ class CollaborativeMultiTaskModel(nn.Module,FasterRCNNWeightLoader):
         detector_features = self.detector_adapter(encoder_features)  # {'c2','c3','c4'} → FasterRCNN兼容格式
         
         # 2.2 检测头前向传播
-        # 估计图像尺寸 (用于FasterRCNN的ImageList)
-        first_feature = next(iter(detector_features.values()))
-        h, w = first_feature.shape[-2:]
-        estimated_image_size = (h * 8, w * 8)  # 基于特征图尺度估计
-        image_sizes = [estimated_image_size] * batch_size
+        real_image_size = (x.shape[-2], x.shape[-1])
+        image_sizes = [real_image_size] * batch_size
         
         if self.training:
             # 统一逻辑：只要有targets就计算损失，无targets就推理

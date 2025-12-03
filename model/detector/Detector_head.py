@@ -79,19 +79,27 @@ class FasterRCNNHead(nn.Module):
         # 创建ImageList对象 - RPN需要这个
         from torchvision.models.detection.image_list import ImageList
         
-        # 假设所有图像尺寸相同
+        # 获取特征图以确定设备
         if isinstance(features, dict):
             first_feature = next(iter(features.values()))
         else:
             first_feature = features[0]
         
         batch_size = first_feature.shape[0]
-        h, w = first_feature.shape[-2:]
-        estimated_image_size = (h * 32, w * 32)  # 估计原始图像尺寸
-        image_sizes = [estimated_image_size] * batch_size
+        device = first_feature.device  # ✅ 获取设备
+        
+        # 🎯 使用传入的image_sizes（现在应该是真实尺寸）
+        if image_sizes is None:
+            # 后备方案：保守估计
+            h, w = first_feature.shape[-2:]
+            estimated_image_size = (h * 8, w * 8)  # 使用最小stride
+            image_sizes = [estimated_image_size] * batch_size
         
         # 创建ImageList对象
-        dummy_images = torch.randn(batch_size, 3, *estimated_image_size, device=first_feature.device)
+        from torchvision.models.detection.image_list import ImageList
+        
+        # 使用正确的设备创建dummy图像
+        dummy_images = torch.randn(batch_size, 3, *image_sizes[0], device=device)  # ✅ device已定义
         images = ImageList(dummy_images, image_sizes)
         
         # 确保features是字典格式，且键名正确
