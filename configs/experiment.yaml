@@ -88,8 +88,8 @@ loss:
   
 
 training:
-  epochs: 2
-  batch_size: 4
+  epochs: 15
+  batch_size: 8
   log_interval: 100
   
   # 🎯 渐进解冻策略配置
@@ -98,13 +98,13 @@ training:
     # 训练阶段配置
     stages:
       - name: "stage1_stability"  # 阶段1：稳定性过渡
-        epochs: 10 # 建议设为固定值，其意义在于保证检测器适应优先
+        epochs: 6 # 建议设为固定值，其意义在于保证检测器适应优先
         description: "冻结增强器，让检测任务先适应"
         freeze_modules: ["enhancer", "feature_adapter"]  # 冻结的模块
         unfreeze_modules: []  # 解冻的模块（此阶段为空）
         
       - name: "stage2_joint_tuning"  # 阶段2：联合微调
-        epochs: 40 # 虚设：解冻后的所有训练轮数都视为“联合微调”，没有限制
+        epochs: 9 # 虚设：解冻后的所有训练轮数都视为“联合微调”，没有限制
         description: "解冻所有模块，进行联合训练"
         freeze_modules: []  # 不冻结任何模块
         unfreeze_modules: ["enhancer", "feature_adapter"]  # 解冻的模块

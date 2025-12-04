@@ -264,7 +264,7 @@ def main():
     
     # 解析命令行参数
     parser = argparse.ArgumentParser(description='增强模型训练和评估')
-    parser.add_argument('--mode', type=str, default='train', 
+    parser.add_argument('--mode', type=str, default='train_eval', 
                        choices=['train', 'eval', 'train_eval'],
                        help='运行模式: train(仅训练), eval(仅评估), train_eval(训练+评估)')
     parser.add_argument('--config', type=str, default='configs/enhancer_pretrain.yaml',

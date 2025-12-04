@@ -67,7 +67,7 @@ class CollaborativeMultiTaskModel(nn.Module,FasterRCNNWeightLoader):
         adapter_out_channels = enhancer_cfg.get('adapter_out_channels', 256)
         fusion_method = enhancer_cfg.get('fusion_method', 'concat')
 
-        self.feature_adapter = FeatureFusionAdapter(
+        self.adapter = FeatureFusionAdapter(
             out_channels=adapter_out_channels,
             fusion_method=fusion_method
         )

@@ -13,7 +13,7 @@ model:
   pretrained: true    # 使用 ImageNet 预训练的 ResNet50
 
 training:
-  epochs: 2
+  epochs: 20
   lr: 0.01
   batch_size: 8
   device: "cuda"

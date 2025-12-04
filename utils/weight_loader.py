@@ -117,10 +117,10 @@ class EnhancerWeightLoader:
         else:
             adapter_state = checkpoint['adapter_state_dict']
         
-        # 🎯 修复：使用 feature_adapter 而不是 adapter
-        if hasattr(model, 'feature_adapter'):
-            results['feature_adapter'] = self._load_to_module(
-                model.feature_adapter, adapter_state, "特征融合适配器"
+        
+        if hasattr(model, 'adapter'):
+            results['adapter'] = self._load_to_module(
+                model.adapter, adapter_state, "特征融合适配器"
             )
         else:
             print("⚠️  模型中没有找到 feature_adapter 属性")
@@ -141,12 +141,12 @@ class EnhancerWeightLoader:
             )
         
         # 加载适配器 - 修复属性名
-        if hasattr(model, 'feature_adapter'):
-            results['feature_adapter'] = self._load_to_module(
-                model.feature_adapter, checkpoint['adapter_state_dict'], "特征融合适配器"
+        if hasattr(model, 'adapter'):
+            results['adapter'] = self._load_to_module(
+                model.adapter, checkpoint['adapter_state_dict'], "特征融合适配器"
             )
         else:
-            print("⚠️  模型中没有找到 feature_adapter 属性")
+            print("⚠️  模型中没有找到 adapter 属性")
         
         # 加载增强头
         if hasattr(model, 'enhancer'):
