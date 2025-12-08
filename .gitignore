@@ -73,8 +73,12 @@ weights/
 # dataset
 TrashCan_dataset/
 UIEB_dataset/
+data/
 
 # Ignore experiment results
-experiments/
-stay/
-enhancer_evaluation/
+enhancement_checkpoints/
+result/
+test/
+results/
+detect_results/
+enhance_results/

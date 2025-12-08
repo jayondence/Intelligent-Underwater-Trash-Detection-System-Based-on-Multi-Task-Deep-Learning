@@ -1,0 +1,47 @@
+按照以下步骤操作即可：
+（1）安装必要依赖：pip install -r requirements.txt
+（2）配置文件（config.py）调整：训练参数，保存路径(第一次训练时建议先用默认配置测试效果)
+（3）训练：python train.py
+（4）评估：python evaluate.py
+（5）推理：
+# 单张图片检测
+python inference.py --image test.jpg
+
+# 批量检测
+python inference.py --folder test_images/
+
+# 保存结果
+python inference.py --image test.jpg --save
+
+由于训练时间很长，你可以在开始先先直接进行4和5,用未充分训练的模型先做一些推理，以理解
+目前的FasterRCNN的效果
+
+
+注意：训练效果参考
+当前学习率: 0.000001
+最佳模型已保存到: checkpoints/faster_rcnn_trashcan_best.pth
+模型已保存到: checkpoints/faster_rcnn_trashcan.pth
+
+Epoch 1 总结:
+  训练损失: 0.3259
+  验证mAP: 0.3256
+  最佳mAP: 0.3256
+
+总训练时间: 20.14 分钟
+最佳mAP: 0.3256
+
+
+Epoch 2 总结:
+  训练损失: 0.2178
+  验证mAP: 0.4074
+  最佳mAP: 0.4074
+
+============================================================
+训练完成!
+总训练时间: 40.31 分钟
+最佳mAP: 0.4074
+
+
+评估提示：
+目前有两种map评估方式，在训练过程和终端打印的都是自定义的map，这个map的计算比较宽松，本来是在测试时用的，
+看起来准确率会略高。但在评估脚本的可视化中，我们采取了标准的coco的map算法，得到的计算结果才是标准结果。
