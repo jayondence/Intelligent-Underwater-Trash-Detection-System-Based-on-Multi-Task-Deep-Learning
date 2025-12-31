@@ -71,9 +71,8 @@ Thumbs.db
 weights/
 
 # dataset
-TrashCan_dataset/
-UIEB_dataset/
-data/
+UIEB/
+TrashCan/
 
 # Ignore experiment results
 enhancement_checkpoints/
