@@ -40,7 +40,7 @@ class MainConfig:
     # 3. 多任务模型脚本参数（run_multitask_model.py）
     MULTITASK_MODEL_PARAMS = {
         # 通用参数
-        'action': 'inference',  # 运行模式: 'train'(训练), 'evaluate'(评估), 'inference'(推理)
+        'action': 'evaluate',  # 运行模式: 'train'(训练), 'evaluate'(评估), 'inference'(推理)
         'model': 'checkpoints/multi_task_faster_rcnn_best.pth',  # 多任务模型权重路径
         
         # 训练模式专用参数
