@@ -20,7 +20,7 @@
 ## 简介
 ### 项目背景
 水下垃圾检测是海洋环境保护中的重要技术挑战，但由于水下图像普遍存在颜色失真、低对比度、模糊等问题，传统目标检测模型在此类数据上表现不佳。现有的“先增强后检测”两阶段方案存在效率低、特征不匹配等问题。本项目提出了一种**端到端的多任务学习模型**，将图像增强作为辅助任务，与目标检测任务协同训练，以提升模型在恶劣水下环境中的检测性能与鲁棒性。
-![alt text](/pics/项目展示图.jpg)
+![alt text](/pics/Project_show.jpg)
 
 ### 项目工作流程
 本项目采用 **“三模型、三阶段”** 的训练框架：
@@ -211,14 +211,14 @@ python scripts/run_multitask_model.py --action inference --output results/multit
 
 
 #### 基线fasterrcnn
-![alt text](/pics/FasterRCNN损失曲线.png)
-![alt text](/pics/FasterRCNN综合评估图.png)
-![alt text](/pics/FasterRCNN具体指标表.png)
+![alt text](/pics/FasterRCNN_loss.png)
+![alt text](/pics/FasterRCNN_comprehensive.png)
+![alt text](/pics/FasterRCNN_detailed_metricxs.png)
 
 #### 多任务模型
-![alt text](/pics/多任务曲线图.png)
-![alt text](/pics/多任务综合评估图.png)
-![alt text](/pics/多任务具体指标表.png)
+![alt text](/pics/multi_loss.png)
+![alt text](/pics/multi_comprehensive.png)
+![alt text](/pics/multi_detailed_metrics.png)
 
 ### 检测性能对比（TrashCan 数据集
 | 模型 | mAP@0.5 | AP@0.5:0.95 | AP_small | AP_medium | AP_large |
@@ -237,10 +237,10 @@ python scripts/run_multitask_model.py --action inference --output results/multit
 
 > 注：多任务模型在**中等与大尺寸目标**上提升明显，**小目标检测**略有下降，主要原因是增强器倾向于提高共享编码对图像语义信息的提取，但同时也容易**丢失了精细的细节特征**。
 
-![alt text](/pics/多任务检测效果.png)
+![alt text](/pics/multi_comparision.png)
 
 ### 多任务模型增强质量评估（UIEB 测试集）
-![alt text](/pics/多任务增强评估综合图.png)
+![alt text](/pics/multi_enhancement_evaluation.png)
 
 | 指标 | 数值 |
 |------|------|
@@ -249,7 +249,7 @@ python scripts/run_multitask_model.py --action inference --output results/multit
 | NIQE 改进值 | 1.73 |
 | 对比度提升 | 39.6% |
 
-![alt text](/pics/多任务增强效果对比图.png)
+![alt text](/pics/multi_enhancement_comparision.png)
 
 > 增强图像在视觉效果与指标上均优于原始输入，尤其在颜色校正与细节恢复方面表现突出。
 
