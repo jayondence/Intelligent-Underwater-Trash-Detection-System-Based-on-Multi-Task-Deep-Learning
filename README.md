@@ -21,7 +21,7 @@
 ### Project Background
 Underwater trash detection is an important technical challenge for marine environmental protection. Due to common underwater image issues such as color distortion, low contrast, and blur, standard object detectors often perform poorly. The common two-stage pipeline of "enhance-then-detect" has drawbacks including lower efficiency and feature mismatch. This project proposes an **end-to-end multi-task learning model** that treats image enhancement as an auxiliary task and jointly trains it with object detection to improve performance and robustness under adverse underwater conditions.
 
-![alt text](pics/项目展示图.jpg)
+![alt text](/pics/项目展示图.jpg)
 
 ### Workflow
 The project adopts a **"three models, three stages"** training framework:
@@ -148,17 +148,17 @@ requirements.txt
 
 ## Quick Start
 
-### 1) Install Dependencies
+### (1) Install Dependencies
 Python >= 3.8 (3.10 recommended)
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2) Check and Adjust Configs
+### (2) Check and Adjust Configs
 All configuration files are inside the `configs/` folder. `detection_config.py` and `enhancement_config.py` control various parameters for the detection and enhancement tasks (training epochs, save paths, loss weights, etc.). `main_config.py` is used by `main.py` to select and control which scripts to run.
 
-### 3) Run the Scripts
+### (3) Run the Scripts
 #### Using `main.py` (recommended)
 To simplify usage, we provide a `main.py` entry that orchestrates the executable scripts under `scripts/`. Use `main_config.py` to pick which script and settings to run.
 
@@ -217,14 +217,14 @@ python scripts/run_multitask_model.py --action inference --output results/multit
 Training setup: both models trained for 15 epochs; the multi-task model freezes the enhancement head for the first 6 epochs and then finetunes jointly. Both converge around epoch 15.
 
 #### Baseline Faster R-CNN
-![alt text](pics/FasterRCNN损失曲线.png)
-![alt text](pics/FasterRCNN综合评估图.png)
-![alt text](pics/FasterRCNN具体指标表.png)
+![alt text](/pics/FasterRCNN损失曲线.png)
+![alt text](/pics/FasterRCNN综合评估图.png)
+![alt text](/pics/FasterRCNN具体指标表.png)
 
 #### Multi-task Model
-![alt text](pics/多任务曲线图.png)
-![alt text](pics/多任务综合评估图.png)
-![alt text](pics/多任务具体指标表.png)
+![alt text](/pics/多任务曲线图.png)
+![alt text](/pics/多任务综合评估图.png)
+![alt text](/pics/多任务具体指标表.png)
 
 ### Detection Performance Comparison (TrashCan dataset)
 | Model | mAP@0.5 | AP@0.5:0.95 | AP_small | AP_medium | AP_large |
@@ -243,10 +243,10 @@ Training setup: both models trained for 15 epochs; the multi-task model freezes 
 
 > Note: The multi-task model shows clear improvements on medium and large objects while small-object performance slightly decreases, likely because the enhancement branch emphasizes semantic feature extraction at the cost of some fine-grained details.
 
-![alt text](pics/多任务检测效果.png)
+![alt text](/pics/多任务检测效果.png)
 
 ### Enhancement Quality (UIEB test set)
-![alt text](pics/多任务增强评估综合图.png)
+![alt text](/pics/多任务增强评估综合图.png)
 
 | Metric | Value |
 |--------|-------|
@@ -255,7 +255,7 @@ Training setup: both models trained for 15 epochs; the multi-task model freezes 
 | NIQE improvement | 1.73 |
 | Contrast improvement | 39.6% |
 
-![alt text](pics/多任务增强效果对比图.png)
+![alt text](/pics/多任务增强效果对比图.png)
 
 > The enhanced images outperform the original inputs both visually and quantitatively, particularly in color correction and detail recovery.
 
